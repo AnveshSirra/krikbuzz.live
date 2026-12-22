@@ -1,14 +1,68 @@
-import express, { type Express } from "express";
+import express, {
+  type ErrorRequestHandler,
+  type Express,
+} from "express";
+import authRouter from "./routes/auth.js";
+import matchesRouter from "./routes/matches.js";
+import { getErrorCode, getSafeErrorMessage, HttpError } from "./http/errors.js";
 
 export function createApp(): Express {
   const app = express();
 
   app.disable("x-powered-by");
-  app.use(express.json());
+  app.use(express.json({ limit: "32kb" }));
 
   app.get("/api/health", (_request, response) => {
     response.status(200).json({ status: "ok" });
   });
+
+  app.use("/api", authRouter);
+  app.use("/api", matchesRouter);
+  app.use((_request, response) => {
+    response.status(404).json({ error: "Not found." });
+  });
+
+  const errorHandler: ErrorRequestHandler = (error, _request, response, next) => {
+    if (response.headersSent) {
+      next(error);
+      return;
+    }
+
+    if (error instanceof HttpError) {
+      response.status(error.status).json({ error: error.message });
+      return;
+    }
+
+    const errorType =
+      typeof error === "object" && error !== null && "type" in error && typeof error.type === "string"
+        ? error.type
+        : undefined;
+    if (errorType === "entity.parse.failed") {
+      response.status(400).json({ error: "Request body must contain valid JSON." });
+      return;
+    }
+
+    const code = getErrorCode(error);
+    if (code === "23505") {
+      response.status(409).json({ error: "A record with these values already exists." });
+      return;
+    }
+    if (code === "23503") {
+      response.status(409).json({ error: "The requested record is related to existing data." });
+      return;
+    }
+    if (code === "23514" || code === "22P02") {
+      response.status(400).json({ error: "The request contains invalid data." });
+      return;
+    }
+
+    console.error("Unhandled API error.", {
+      code: code ?? "unknown",
+      message: getSafeErrorMessage(error),
+    });
+    response.status(500).json({ error: "Internal server error." });
+  };
+  app.use(errorHandler);
 
   return app;
 }

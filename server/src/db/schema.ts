@@ -1,0 +1,64 @@
+import { getErrorCode, getSafeErrorMessage } from "../http/errors.js";
+import { pool } from "./pool.js";
+
+const statements = [
+  `CREATE TABLE IF NOT EXISTS users (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 120),
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('fan', 'admin')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS users_role_idx ON users (role)`,
+  `CREATE TABLE IF NOT EXISTS matches (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug TEXT NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
+    title TEXT NOT NULL,
+    team_a TEXT NOT NULL,
+    team_b TEXT NOT NULL,
+    venue TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'scheduled'
+      CHECK (status IN ('scheduled', 'live', 'completed', 'abandoned')),
+    score JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(score) = 'object'),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS matches_status_created_at_idx
+    ON matches (status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS deliveries (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    match_id UUID NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+    over_number SMALLINT NOT NULL CHECK (over_number >= 1),
+    ball_in_over SMALLINT NOT NULL CHECK (ball_in_over >= 1),
+    runs_off_bat SMALLINT NOT NULL DEFAULT 0 CHECK (runs_off_bat >= 0),
+    extras SMALLINT NOT NULL DEFAULT 0 CHECK (extras >= 0),
+    wicket_type TEXT CHECK (wicket_type IS NULL OR char_length(btrim(wicket_type)) > 0),
+    dismissed_player TEXT,
+    commentary TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (match_id, over_number, ball_in_over)
+  )`,
+  `CREATE INDEX IF NOT EXISTS deliveries_match_position_idx
+    ON deliveries (match_id, over_number, ball_in_over)`,
+];
+
+async function main(): Promise<void> {
+  for (const statement of statements) {
+    await pool.query(statement);
+  }
+
+  console.log("Database schema is ready.");
+}
+
+main()
+  .catch((error: unknown) => {
+    console.error("Database schema setup failed.", {
+      code: getErrorCode(error) ?? "unknown",
+      message: getSafeErrorMessage(error),
+    });
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await pool.end();
+  });
