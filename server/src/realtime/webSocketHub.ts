@@ -20,13 +20,18 @@ interface ClientState {
   lastSentSeq: number;
   replaying: boolean;
   buffer: BufferedBall[];
+  liveQueue: BufferedBall[];
+  draining: boolean;
   alive: boolean;
 }
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const maximumBufferedBalls = 10_000;
+const maximumBatchBalls = 32;
+const maximumBatchBytes = 128 * 1024;
 const maximumBufferedBytes = 1_048_576;
 const heartbeatIntervalMs = 30_000;
+const drainPollIntervalMs = 1;
+const defaultDrainTimeoutMs = 3_000;
 
 function logWebSocketError(context: string, error: unknown): void {
   console.error(context, {
@@ -35,12 +40,17 @@ function logWebSocketError(context: string, error: unknown): void {
   });
 }
 
+export interface WebSocketHubOptions {
+  drainTimeoutMs?: number;
+}
+
 export class WebSocketHub {
   private readonly webSocketServer = new WebSocketServer({ noServer: true });
   private readonly clientsByMatch = new Map<string, Set<ClientState>>();
   private readonly clientsBySocket = new WeakMap<WebSocket, ClientState>();
   private readonly unsubscribe: () => void;
   private readonly heartbeat: NodeJS.Timeout;
+  private readonly drainTimeoutMs: number;
   private server: Server | undefined;
   private closing = false;
 
@@ -77,8 +87,9 @@ export class WebSocketHub {
     });
   };
 
-  constructor(server: Server) {
+  constructor(server: Server, options: WebSocketHubOptions = {}) {
     this.server = server;
+    this.drainTimeoutMs = options.drainTimeoutMs ?? defaultDrainTimeoutMs;
     this.server.on("upgrade", this.handleUpgrade);
     this.unsubscribe = subscribeToCommittedBalls((ball) => this.broadcast(ball));
     this.heartbeat = setInterval(() => this.pingClients(), heartbeatIntervalMs);
@@ -148,6 +159,8 @@ export class WebSocketHub {
       lastSentSeq: since,
       replaying: true,
       buffer: [],
+      liveQueue: [],
+      draining: false,
       alive: true,
     };
 
@@ -167,26 +180,55 @@ export class WebSocketHub {
       return;
     }
 
+    let replayBatch: BufferedBall[] = [];
+    let replayBatchBytes = 0;
     for (const event of match.balls) {
-      if (event.seq <= state.lastSentSeq || socket.readyState !== WebSocket.OPEN) {
-        continue;
-      }
-      if (!this.send(state, event.seq, JSON.stringify(event))) {
+      if (socket.readyState !== WebSocket.OPEN) {
         return;
       }
+      if (event.seq <= state.lastSentSeq) {
+        continue;
+      }
+
+      const frame = JSON.stringify(event);
+      const frameBytes = Buffer.byteLength(frame);
+      if (
+        replayBatch.length > 0 &&
+        (replayBatch.length >= maximumBatchBalls ||
+          replayBatchBytes + frameBytes > maximumBatchBytes)
+      ) {
+        if (!(await this.sendBatch(state, replayBatch))) {
+          return;
+        }
+        replayBatch = [];
+        replayBatchBytes = 0;
+      }
+
+      replayBatch.push({ seq: event.seq, frame });
+      replayBatchBytes += frameBytes;
+      if (replayBatch.length >= maximumBatchBalls) {
+        if (!(await this.sendBatch(state, replayBatch))) {
+          return;
+        }
+        replayBatch = [];
+        replayBatchBytes = 0;
+      }
+    }
+
+    if (replayBatch.length > 0 && !(await this.sendBatch(state, replayBatch))) {
+      return;
     }
 
     state.buffer.sort((left, right) => left.seq - right.seq);
     while (state.buffer.length > 0 && socket.readyState === WebSocket.OPEN) {
-      const buffered = state.buffer.splice(0);
-      for (const ball of buffered) {
-        if (ball.seq > state.lastSentSeq && !this.send(state, ball.seq, ball.frame)) {
-          return;
-        }
+      const buffered = this.takeBatch(state.buffer);
+      if (!(await this.sendBatch(state, buffered))) {
+        return;
       }
     }
     state.replaying = false;
     state.buffer = [];
+    this.startLiveDrain(state);
   }
 
   private addClient(state: ClientState): void {
@@ -217,40 +259,160 @@ export class WebSocketHub {
         continue;
       }
       if (client.replaying) {
-        if (client.buffer.length >= maximumBufferedBalls) {
-          client.socket.close(1013, "Replay is taking too long");
-          continue;
-        }
         client.buffer.push({ seq: ball.seq, frame: ball.frame });
       } else if (ball.seq > client.lastSentSeq) {
-        this.send(client, ball.seq, ball.frame);
+        client.liveQueue.push({ seq: ball.seq, frame: ball.frame });
+        this.startLiveDrain(client);
       }
     }
   }
 
-  private send(state: ClientState, seq: number, frame: string): boolean {
+  private async sendBatch(state: ClientState, balls: readonly BufferedBall[]): Promise<boolean> {
     if (state.socket.readyState !== WebSocket.OPEN) {
       return false;
     }
-    if (state.socket.bufferedAmount > maximumBufferedBytes) {
-      state.socket.close(1013, "Client is too slow");
-      return false;
+
+    const pending: BufferedBall[] = [];
+    let lastQueuedSeq = state.lastSentSeq;
+    for (const ball of balls) {
+      if (ball.seq > lastQueuedSeq) {
+        pending.push(ball);
+        lastQueuedSeq = ball.seq;
+      }
+    }
+    if (pending.length === 0) {
+      return true;
     }
 
     try {
-      state.socket.send(frame, (error) => {
-        if (error) {
-          logWebSocketError("WebSocket send failed.", error);
-          state.socket.terminate();
+      if (state.socket.bufferedAmount > maximumBufferedBytes) {
+        if (!(await this.waitForSocketDrain(state))) {
+          return false;
         }
-      });
-      state.lastSentSeq = seq;
+      }
+
+      let sendTimeout: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          Promise.all(pending.map((ball) => new Promise<void>((resolve, reject) => {
+            state.socket.send(ball.frame, (error) => (error ? reject(error) : resolve()));
+          }))),
+          new Promise<void>((_resolve, reject) => {
+            sendTimeout = setTimeout(
+              () => reject(new Error("WebSocket batch send timed out.")),
+              this.drainTimeoutMs,
+            );
+          }),
+        ]);
+      } finally {
+        if (sendTimeout) {
+          clearTimeout(sendTimeout);
+        }
+      }
+
+      if (!(await this.waitForSocketDrain(state))) {
+        return false;
+      }
+
+      state.lastSentSeq = pending[pending.length - 1]!.seq;
       return true;
     } catch (error) {
       logWebSocketError("WebSocket send failed.", error);
-      state.socket.terminate();
+      this.disconnectSlowClient(state);
       return false;
     }
+  }
+
+  private takeBatch(queue: BufferedBall[]): BufferedBall[] {
+    let count = 0;
+    let bytes = 0;
+    for (const ball of queue) {
+      const frameBytes = Buffer.byteLength(ball.frame);
+      if (
+        count > 0 &&
+        (count >= maximumBatchBalls || bytes + frameBytes > maximumBatchBytes)
+      ) {
+        break;
+      }
+      count += 1;
+      bytes += frameBytes;
+      if (count >= maximumBatchBalls) {
+        break;
+      }
+    }
+    return queue.splice(0, count);
+  }
+
+  private startLiveDrain(state: ClientState): void {
+    if (state.draining || state.liveQueue.length === 0) {
+      return;
+    }
+    void this.drainLiveQueue(state);
+  }
+
+  private async drainLiveQueue(state: ClientState): Promise<void> {
+    state.draining = true;
+    try {
+      while (state.liveQueue.length > 0 && state.socket.readyState === WebSocket.OPEN) {
+        const batch = this.takeBatch(state.liveQueue);
+        if (!(await this.sendBatch(state, batch))) {
+          return;
+        }
+      }
+    } finally {
+      state.draining = false;
+      if (state.liveQueue.length > 0 && state.socket.readyState === WebSocket.OPEN) {
+        this.startLiveDrain(state);
+      }
+    }
+  }
+
+  private waitForSocketDrain(state: ClientState): Promise<boolean> {
+    if (state.socket.readyState !== WebSocket.OPEN) {
+      return Promise.resolve(false);
+    }
+    if (state.socket.bufferedAmount === 0) {
+      return Promise.resolve(true);
+    }
+
+    return new Promise((resolve) => {
+      let completed = false;
+      const finish = (drained: boolean): void => {
+        if (completed) {
+          return;
+        }
+        completed = true;
+        clearInterval(poll);
+        clearTimeout(timeout);
+        state.socket.off("close", onClose);
+        resolve(drained);
+      };
+      const checkDrain = (): void => {
+        if (state.socket.readyState !== WebSocket.OPEN) {
+          finish(false);
+        } else if (state.socket.bufferedAmount === 0) {
+          finish(true);
+        }
+      };
+      const onClose = (): void => finish(false);
+      const poll = setInterval(checkDrain, drainPollIntervalMs);
+      const timeout = setTimeout(() => {
+        this.disconnectSlowClient(state);
+        finish(false);
+      }, this.drainTimeoutMs);
+      state.socket.once("close", onClose);
+      checkDrain();
+    });
+  }
+
+  private disconnectSlowClient(state: ClientState): void {
+    if (state.socket.readyState === WebSocket.CLOSED) {
+      return;
+    }
+    state.socket.close(1013, "Client is too slow");
+    const terminateTimeout = setTimeout(() => state.socket.terminate(), 1_000);
+    terminateTimeout.unref();
+    state.socket.once("close", () => clearTimeout(terminateTimeout));
   }
 
   private pingClients(): void {
@@ -279,6 +441,9 @@ export class WebSocketHub {
   }
 }
 
-export function attachWebSocketHub(server: Server): WebSocketHub {
-  return new WebSocketHub(server);
+export function attachWebSocketHub(
+  server: Server,
+  options?: WebSocketHubOptions,
+): WebSocketHub {
+  return new WebSocketHub(server, options);
 }

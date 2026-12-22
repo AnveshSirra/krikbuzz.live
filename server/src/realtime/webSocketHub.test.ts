@@ -28,11 +28,20 @@ interface Client {
   messages: Array<Record<string, unknown>>;
 }
 
+interface WebSocketWithTransport extends WebSocket {
+  _socket: import("node:stream").Duplex;
+}
+
 let server: Server;
 let hub: WebSocketHub;
 let baseUrl: string;
 
-function makeBall(seq: number, matchId = matchA, innings = 1): PersistedBall {
+function makeBall(
+  seq: number,
+  matchId = matchA,
+  innings = 1,
+  commentary = "Worked for one.",
+): PersistedBall {
   return {
     id: `ball-${seq}`,
     seq,
@@ -48,8 +57,8 @@ function makeBall(seq: number, matchId = matchA, innings = 1): PersistedBall {
     striker: "Arjun Rao",
     non_striker: "Kabir Sen",
     bowler: "Dev Malhotra",
-    commentary: "Worked for one.",
-    created_at: new Date(`2026-01-01T00:00:${String(seq).padStart(2, "0")}.000Z`),
+    commentary,
+    created_at: new Date(Date.UTC(2026, 0, 1, 0, 0, seq)),
   };
 }
 
@@ -86,8 +95,8 @@ function openSocket(matchId: string, since?: string): Promise<Client> {
   });
 }
 
-async function waitForMessages(client: Client, count: number): Promise<void> {
-  const deadline = Date.now() + 2_000;
+async function waitForMessages(client: Client, count: number, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
   while (client.messages.length < count && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
@@ -256,6 +265,72 @@ describe("WebSocket live ball feed", () => {
     expect(new Set(clients.map((client) => JSON.stringify(client.messages[0]))).size).toBe(1);
     expect(elapsedMs).toBeLessThan(1_000);
   });
+
+  it("replays 20,000 balls in order and flushes replay-time live balls at the end", async () => {
+    const history = Array.from({ length: 20_000 }, (_, index) => {
+      const seq = index + 1;
+      return makeReplayRow(
+        makeBall(seq, matchA),
+        "demo",
+        { runs: seq, wickets: 0, legal_balls: seq },
+      );
+    });
+    poolQueryMock.mockImplementation(async (sql: string) => {
+      if (/WITH target_match AS/i.test(sql)) {
+        return { rows: history };
+      }
+      throw new Error(`Unexpected SQL in WebSocket test: ${sql}`);
+    });
+
+    const client = await openSocket("demo");
+    await waitForCondition(() => client.messages.length >= 32);
+    publishCommittedBall(matchA, makeBall(20_001, "demo"), scorecard);
+    await waitForMessages(client, 20_001, 30_000);
+
+    const sequences = client.messages.map((message) => message.seq);
+    expect(sequences).toHaveLength(20_001);
+    expect(sequences[0]).toBe(1);
+    expect(sequences[19_999]).toBe(20_000);
+    expect(sequences[20_000]).toBe(20_001);
+    expect(new Set(sequences).size).toBe(20_001);
+    expect(client.socket.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it("disconnects a client that stops draining replay data", async () => {
+    await hub.close();
+    hub = attachWebSocketHub(server, { drainTimeoutMs: 100 });
+
+    const commentary = "x".repeat(1_000);
+    const history = Array.from({ length: 20_000 }, (_, index) => {
+      const seq = index + 1;
+      return makeReplayRow(
+        makeBall(seq, matchA, 1, commentary),
+        "demo",
+        { runs: seq, wickets: 0, legal_balls: seq },
+      );
+    });
+    poolQueryMock.mockImplementation(async (sql: string) => {
+      if (/WITH target_match AS/i.test(sql)) {
+        return { rows: history };
+      }
+      throw new Error(`Unexpected SQL in WebSocket test: ${sql}`);
+    });
+
+    const client = await openSocket("demo");
+    const transportSocket = (client.socket as WebSocketWithTransport)._socket;
+    transportSocket.pause();
+    const resumeAfterTimeout = setTimeout(() => transportSocket.resume(), 1_500);
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("Stalled client was not disconnected.")), 5_000);
+      transportSocket.once("close", () => {
+        clearTimeout(timeout);
+        clearTimeout(resumeAfterTimeout);
+        resolve();
+      });
+    });
+
+    expect(transportSocket.destroyed).toBe(true);
+  }, 15_000);
 
   it.each([
     ["not-a-match", undefined, "Invalid matchId or since"],
