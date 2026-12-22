@@ -27,3 +27,55 @@ The seeded account emails default to the reserved test addresses `demo-fan@examp
 Start the API with `npm --prefix server run dev` after schema setup and seeding. Signup and login are available at `/api/auth/signup` and `/api/auth/login`. Match reads, including `/api/matches`, `/api/matches/:slug/deliveries`, and `/api/matches/:id/balls?since=<seq>`, are public. Admins can add matches and deliveries under `/api/admin` and trigger one ball with `POST /api/matches/:id/simulate`; signup always creates a `fan` account.
 
 The server starts a simulator for the seeded `demo` match, adding a ball immediately and then every two seconds. An innings ends after its configured over limit or ten wickets; the demo starts another innings on the next tick without deleting historical balls or resetting their sequence numbers. It stops cleanly on `SIGINT` or `SIGTERM`.
+
+## M3: WebSocket live feed
+
+The WebSocket endpoint runs on the same host and port as the API. Connect without authentication using `ws://localhost:3001/ws?matchId=demo&since=0` (use `wss://` for HTTPS deployments). `matchId` must be `demo` or a match UUID. The optional `since` value is the last sequence number the client received; it defaults to `0`.
+
+Each connection first receives persisted balls whose `seq` is greater than `since`, in ascending order, followed by live balls. Sequence values are increasing but may have gaps. To reconnect, pass the last successfully processed `seq`; do not increment it to infer the next sequence. Replay and live messages use the same shape:
+
+```json
+{
+  "type": "ball",
+  "seq": 42,
+  "match_id": "demo",
+  "innings": 1,
+  "over_number": 3,
+  "ball_in_over": 2,
+  "over": 3,
+  "ball": 2,
+  "runs_off_bat": 4,
+  "extras": 0,
+  "runs": 4,
+  "is_legal": true,
+  "legality": true,
+  "wicket_type": null,
+  "wicket": null,
+  "dismissed_player": null,
+  "striker": "Aarav Sharma",
+  "non_striker": "Kabir Sen",
+  "bowler": "Dev Malhotra",
+  "players": {
+    "striker": "Aarav Sharma",
+    "non_striker": "Kabir Sen",
+    "bowler": "Dev Malhotra"
+  },
+  "commentary": "Played for 4.",
+  "created_at": "2026-01-01T00:00:00.000Z",
+  "scorecard": {
+    "runs": 24,
+    "wickets": 1,
+    "legalBalls": 14,
+    "overs": "2.2",
+    "runRate": 10.285714285714286
+  }
+}
+```
+
+Run the 50-client local fan-out check against a running server with:
+
+```powershell
+npm --prefix server run test:load -- http://localhost:3001
+```
+
+The check verifies that all clients receive the same ball payloads and reports the first-to-last client receipt spread and the maximum time from `created_at` to receipt.

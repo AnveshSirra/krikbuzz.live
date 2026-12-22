@@ -5,13 +5,19 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { issueAccessToken } from "../auth/tokens.js";
 import type { SimulationResult } from "../simulator/simulateBall.js";
 
-const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }));
+const { queryMock, connectMock, clientQueryMock, releaseMock } = vi.hoisted(() => ({
+  queryMock: vi.fn(),
+  connectMock: vi.fn(),
+  clientQueryMock: vi.fn(),
+  releaseMock: vi.fn(),
+}));
 
 vi.mock("../db/pool.js", () => ({
-  pool: { query: queryMock },
+  pool: { query: queryMock, connect: connectMock },
 }));
 
 import { createApp } from "../app.js";
+import { subscribeToCommittedBalls } from "../realtime/ballPublisher.js";
 
 const previousJwtSecret = process.env.JWT_SECRET;
 process.env.JWT_SECRET = randomBytes(32).toString("hex");
@@ -69,6 +75,9 @@ beforeAll(async () => {
 
 afterEach(() => {
   queryMock.mockReset();
+  connectMock.mockReset();
+  clientQueryMock.mockReset();
+  releaseMock.mockReset();
   simulateBall.mockClear();
 });
 
@@ -294,7 +303,16 @@ describe("match routes", () => {
 
   it("accepts optional player names on admin delivery creation", async () => {
     queryMock
-      .mockResolvedValueOnce({ rows: [{ id: "match-id", slug: "demo", current_innings: 1 }] })
+      .mockResolvedValueOnce({ rows: [{ id: "match-id" }] });
+    connectMock.mockResolvedValue({
+      query: clientQueryMock,
+      release: releaseMock,
+    });
+    clientQueryMock
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [{ id: "match-id", slug: "demo", current_innings: 1, score: {} }],
+      })
       .mockResolvedValueOnce({
         rows: [{
           id: "ball-id",
@@ -314,7 +332,21 @@ describe("match routes", () => {
           commentary: null,
           created_at: new Date("2026-01-01T00:00:00.000Z"),
         }],
-      });
+      })
+      .mockResolvedValueOnce({
+        rows: [{
+          runs_off_bat: 4,
+          extras: 0,
+          is_legal: true,
+          wicket_type: null,
+        }],
+      })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] });
+    const published = vi.fn(() => {
+      expect(clientQueryMock.mock.calls.at(-1)?.[0]).toBe("COMMIT");
+    });
+    const unsubscribe = subscribeToCommittedBalls(published);
 
     const response = await fetch(`${baseUrl}/api/admin/matches/demo/deliveries`, {
       method: "POST",
@@ -331,6 +363,7 @@ describe("match routes", () => {
         bowler: "Dev Malhotra",
       }),
     });
+    unsubscribe();
     const body = (await response.json()) as {
       delivery: { match_id: string; striker: string; non_striker: string; bowler: string };
     };
@@ -342,11 +375,15 @@ describe("match routes", () => {
       non_striker: "Kabir Sen",
       bowler: "Dev Malhotra",
     });
-    expect(queryMock.mock.calls[1][1].slice(9, 12)).toEqual([
+    expect(clientQueryMock.mock.calls[2][1].slice(9, 12)).toEqual([
       "Arjun Rao",
       "Kabir Sen",
       "Dev Malhotra",
     ]);
+    expect(clientQueryMock.mock.calls[1][0]).toMatch(/FOR UPDATE/i);
+    expect(clientQueryMock.mock.calls.at(-1)?.[0]).toBe("COMMIT");
+    expect(releaseMock).toHaveBeenCalledOnce();
+    expect(published).toHaveBeenCalledOnce();
   });
 
   it("keeps the existing admin match creation route", async () => {

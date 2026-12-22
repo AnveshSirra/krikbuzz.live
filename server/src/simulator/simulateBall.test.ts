@@ -1,22 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { connectMock, queryMock, releaseMock } = vi.hoisted(() => ({
+const { connectMock, poolQueryMock, queryMock, releaseMock } = vi.hoisted(() => ({
   connectMock: vi.fn(),
+  poolQueryMock: vi.fn(),
   queryMock: vi.fn(),
   releaseMock: vi.fn(),
 }));
 
 vi.mock("../db/pool.js", () => ({
-  pool: { connect: connectMock },
+  pool: { connect: connectMock, query: poolQueryMock },
 }));
 
 import { createOutcome, simulateMatchBall } from "./simulateBall.js";
 import { FALCONS_PLAYERS, TIGERS_PLAYERS } from "./players.js";
+import { subscribeToCommittedBalls } from "../realtime/ballPublisher.js";
 
 const demoMatchId = "00000000-0000-4000-8000-000000000001";
 
 beforeEach(() => {
   connectMock.mockResolvedValue({ query: queryMock, release: releaseMock });
+  poolQueryMock.mockResolvedValue({ rows: [{ id: demoMatchId }] });
 });
 
 afterEach(() => {
@@ -64,8 +67,11 @@ describe("simulateMatchBall", () => {
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] });
 
+    const published = vi.fn();
+    const unsubscribe = subscribeToCommittedBalls(published);
     const rolls = [10, 0, 0];
     const result = await simulateMatchBall("demo", () => rolls.shift() ?? 0);
+    unsubscribe();
 
     expect(result.ball).toMatchObject({
       match_id: "demo",
@@ -88,6 +94,10 @@ describe("simulateMatchBall", () => {
       FALCONS_PLAYERS[0],
       "Bowled! A wicket falls.",
     ]);
+    expect(queryMock.mock.calls.at(-1)?.[0]).toBe("COMMIT");
+    expect(published).toHaveBeenCalledOnce();
+    expect(queryMock.mock.invocationCallOrder.at(-1))
+      .toBeLessThan(published.mock.invocationCallOrder[0]);
   });
 
   it("starts the next demo innings when the prior one is completed", async () => {

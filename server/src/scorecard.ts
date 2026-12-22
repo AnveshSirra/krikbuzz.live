@@ -13,6 +13,19 @@ export interface Scorecard {
   runRate: number;
 }
 
+export function scorecardFromTotals(runs: number, wickets: number, legalBalls: number): Scorecard {
+  const completedOvers = Math.floor(legalBalls / 6);
+  const ballsInOver = legalBalls % 6;
+
+  return {
+    runs,
+    wickets,
+    legalBalls,
+    overs: `${completedOvers}.${ballsInOver}`,
+    runRate: legalBalls === 0 ? 0 : runs / (legalBalls / 6),
+  };
+}
+
 export function computeScorecard(deliveries: readonly Delivery[]): Scorecard {
   let runs = 0;
   let wickets = 0;
@@ -30,16 +43,5 @@ export function computeScorecard(deliveries: readonly Delivery[]): Scorecard {
     }
   }
 
-  const completedOvers = Math.floor(legalBalls / 6);
-  const ballsInOver = legalBalls % 6;
-  const overs = `${completedOvers}.${ballsInOver}`;
-  const runRate = legalBalls === 0 ? 0 : runs / (legalBalls / 6);
-
-  return {
-    runs,
-    wickets,
-    legalBalls,
-    overs,
-    runRate,
-  };
+  return scorecardFromTotals(runs, wickets, legalBalls);
 }

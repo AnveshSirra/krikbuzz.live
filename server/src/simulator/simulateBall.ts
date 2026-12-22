@@ -2,6 +2,8 @@ import { randomInt } from "node:crypto";
 import { pool } from "../db/pool.js";
 import { HttpError } from "../http/errors.js";
 import { computeScorecard, type Scorecard } from "../scorecard.js";
+import { publishCommittedBall } from "../realtime/ballPublisher.js";
+import { withMatchSerialization } from "../realtime/matchSerialization.js";
 import {
   getNextDeliveryPlayers,
   type DeliveryPlayerHistory,
@@ -105,7 +107,28 @@ export async function simulateMatchBall(
   matchIdentifier: string,
   randomInteger: (maximum: number) => number = randomInt,
 ): Promise<SimulationResult> {
+  const identityResult = await pool.query<{ id: string }>(
+    `SELECT id
+     FROM matches
+     WHERE id::text = $1 OR slug = $1
+     ORDER BY (id::text = $1) DESC
+     LIMIT 1`,
+    [matchIdentifier],
+  );
+  const matchId = identityResult.rows[0]?.id;
+  if (!matchId) {
+    throw new HttpError(404, "Match not found.");
+  }
+
+  return withMatchSerialization(matchId, () => simulateMatchBallById(matchId, randomInteger));
+}
+
+async function simulateMatchBallById(
+  matchId: string,
+  randomInteger: (maximum: number) => number,
+): Promise<SimulationResult> {
   const client = await pool.connect();
+  let committed = false;
 
   try {
     await client.query("BEGIN");
@@ -113,11 +136,9 @@ export async function simulateMatchBall(
     const matchResult = await client.query<MatchRow>(
       `SELECT id, slug, status, current_innings, overs_limit, score
        FROM matches
-       WHERE id::text = $1 OR slug = $1
-       ORDER BY (id::text = $1) DESC
-       LIMIT 1
+       WHERE id = $1
        FOR UPDATE`,
-      [matchIdentifier],
+      [matchId],
     );
     const match = matchResult.rows[0];
 
@@ -216,13 +237,22 @@ export async function simulateMatchBall(
       [match.id, innings, isInningsComplete ? "completed" : "live", JSON.stringify(score)],
     );
     await client.query("COMMIT");
+    committed = true;
+
+    const publicBall = {
+      ...ball,
+      match_id: match.slug === "demo" ? "demo" : match.id,
+    };
+    publishCommittedBall(match.id, publicBall, scorecard);
 
     return {
-      ball: { ...ball, match_id: match.slug === "demo" ? "demo" : match.id },
+      ball: publicBall,
       scorecard,
     };
   } catch (error) {
-    await client.query("ROLLBACK");
+    if (!committed) {
+      await client.query("ROLLBACK");
+    }
     throw error;
   } finally {
     client.release();

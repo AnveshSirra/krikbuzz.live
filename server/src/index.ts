@@ -1,9 +1,11 @@
+import { createServer } from "node:http";
 import { createApp } from "./app.js";
 import { assertRuntimeConfig } from "./config/env.js";
 import { pool } from "./db/pool.js";
 import { getErrorCode, getSafeErrorMessage } from "./http/errors.js";
 import { DemoSimulator } from "./simulator/demoSimulator.js";
 import { simulateMatchBall } from "./simulator/simulateBall.js";
+import { attachWebSocketHub } from "./realtime/webSocketHub.js";
 
 assertRuntimeConfig();
 const port = Number(process.env.PORT ?? 3001);
@@ -13,13 +15,15 @@ if (!Number.isInteger(port) || port < 1 || port > 65_535) {
 }
 
 const app = createApp();
+const server = createServer(app);
+const webSocketHub = attachWebSocketHub(server);
 const simulator = new DemoSimulator(
   async () => {
     await simulateMatchBall("demo");
   },
   2_000,
 );
-const server = app.listen(port, () => {
+server.listen(port, () => {
   simulator.start();
   console.log(`Krikbuzz Live API listening on port ${port}`);
 });
@@ -34,6 +38,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   shutdownPromise = (async () => {
     console.log(`Received ${signal}; stopping demo simulator and API.`);
     await simulator.stop();
+    await webSocketHub.close();
     await new Promise<void>((resolve, reject) => {
       server.close((error) => {
         if (error) {

@@ -1,7 +1,9 @@
 import { Router } from "express";
 import { authenticate, requireRole } from "../auth/middleware.js";
 import { pool } from "../db/pool.js";
+import { insertAdminDelivery } from "../db/adminDelivery.js";
 import { HttpError } from "../http/errors.js";
+import { parseSince } from "../http/sequence.js";
 import { computeScorecard, type Delivery, type Scorecard } from "../scorecard.js";
 import { simulateMatchBall, type SimulationResult } from "../simulator/simulateBall.js";
 
@@ -43,7 +45,6 @@ export type MatchSimulation = (matchIdentifier: string) => Promise<SimulationRes
 
 const matchStatuses = new Set(["scheduled", "live", "completed", "abandoned"]);
 const smallintMaximum = 32_767;
-const maximumSequence = 2_147_483_647;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -191,23 +192,6 @@ function publicDelivery(delivery: DeliveryRow, matchSlug: string): DeliveryRow {
     ...delivery,
     match_id: matchSlug === "demo" ? "demo" : delivery.match_id,
   };
-}
-
-function parseSince(value: unknown): number {
-  if (value === undefined) {
-    return 0;
-  }
-
-  if (typeof value !== "string" || !/^(0|[1-9]\d*)$/.test(value)) {
-    throw new HttpError(400, "since must be a non-negative integer.");
-  }
-
-  const sequence = Number(value);
-  if (!Number.isSafeInteger(sequence) || sequence > maximumSequence) {
-    throw new HttpError(400, "since is outside the supported sequence range.");
-  }
-
-  return sequence;
 }
 
 async function getScorecard(matchId: string, innings: number): Promise<Scorecard> {
@@ -399,20 +383,6 @@ export function createMatchesRouter(
     async (request, response) => {
       const body = getRequestBody(request.body);
       const slug = getPathParam(request.params.slug, "slug");
-      const matchResult = await pool.query<{
-        id: string;
-        slug: string;
-        current_innings: number;
-      }>(
-        "SELECT id, slug, current_innings FROM matches WHERE slug = $1",
-        [slug],
-      );
-      const match = matchResult.rows[0];
-
-      if (!match) {
-        throw new HttpError(404, "Match not found.");
-      }
-
       const overNumber = getInteger(body, "overNumber", 1, smallintMaximum);
       const ballInOver = getInteger(body, "ballInOver", 1, smallintMaximum);
       const runsOffBat = getInteger(body, "runsOffBat", 0, smallintMaximum, 0);
@@ -424,37 +394,21 @@ export function createMatchesRouter(
       const nonStriker = getOptionalString(body, "nonStriker", 120);
       const bowler = getOptionalString(body, "bowler", 120);
       const commentary = getOptionalString(body, "commentary", 2_000);
-      const result = await pool.query<DeliveryRow>(
-        `INSERT INTO deliveries
-           (match_id, innings, over_number, ball_in_over, runs_off_bat, extras, is_legal,
-            wicket_type, dismissed_player, striker, non_striker, bowler, commentary)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-         RETURNING id, seq, match_id, innings, over_number, ball_in_over, runs_off_bat,
-                   extras, is_legal, wicket_type, dismissed_player, striker, non_striker,
-                   bowler, commentary, created_at`,
-        [
-          match.id,
-          match.current_innings,
-          overNumber,
-          ballInOver,
-          runsOffBat,
-          extras,
-          isLegal,
-          wicketType,
-          dismissedPlayer,
-          striker,
-          nonStriker,
-          bowler,
-          commentary,
-        ],
-      );
+      const delivery = await insertAdminDelivery(slug, {
+        overNumber,
+        ballInOver,
+        runsOffBat,
+        extras,
+        isLegal,
+        wicketType,
+        dismissedPlayer,
+        striker,
+        nonStriker,
+        bowler,
+        commentary,
+      });
 
-      const delivery = result.rows[0];
-      if (!delivery) {
-        throw new Error("Delivery creation did not return the created delivery.");
-      }
-
-      response.status(201).json({ delivery: publicDelivery(delivery, match.slug) });
+      response.status(201).json({ delivery });
     },
   );
 
