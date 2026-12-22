@@ -2,6 +2,8 @@ import { Router } from "express";
 import { authenticate, requireRole } from "../auth/middleware.js";
 import { pool } from "../db/pool.js";
 import { HttpError } from "../http/errors.js";
+import { computeScorecard, type Delivery, type Scorecard } from "../scorecard.js";
+import { simulateMatchBall, type SimulationResult } from "../simulator/simulateBall.js";
 
 interface MatchRow {
   id: string;
@@ -18,19 +20,24 @@ interface MatchRow {
 
 interface DeliveryRow {
   id: string;
+  seq: number;
+  match_id: string;
   over_number: number;
   ball_in_over: number;
   runs_off_bat: number;
   extras: number;
+  is_legal: boolean;
   wicket_type: string | null;
   dismissed_player: string | null;
   commentary: string | null;
   created_at: Date;
 }
 
-const router = Router();
+export type MatchSimulation = (matchIdentifier: string) => Promise<SimulationResult>;
+
 const matchStatuses = new Set(["scheduled", "live", "completed", "abandoned"]);
 const smallintMaximum = 32_767;
+const maximumSequence = 2_147_483_647;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -39,6 +46,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function getRequestBody(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) {
     throw new HttpError(400, "A JSON request body is required.");
+  }
+
+  return value;
+}
+
+function getPathParam(value: string | string[] | undefined, key: string): string {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new HttpError(400, `${key} path parameter is required.`);
   }
 
   return value;
@@ -124,7 +139,30 @@ function getScore(value: unknown): Record<string, unknown> {
   return value;
 }
 
-function publicMatch(match: MatchRow) {
+function getIsLegal(value: unknown): boolean {
+  if (value === undefined) {
+    return true;
+  }
+
+  if (typeof value !== "boolean") {
+    throw new HttpError(400, "isLegal must be a boolean.");
+  }
+
+  return value;
+}
+
+function toScorecard(deliveries: readonly DeliveryRow[]): Scorecard {
+  const scorecardDeliveries: Delivery[] = deliveries.map((delivery) => ({
+    runs_bat: delivery.runs_off_bat,
+    runs_extras: delivery.extras,
+    is_legal: delivery.is_legal,
+    is_wicket: delivery.wicket_type !== null,
+  }));
+
+  return computeScorecard(scorecardDeliveries);
+}
+
+function publicMatch(match: MatchRow, scorecard: Scorecard) {
   return {
     id: match.id,
     slug: match.slug,
@@ -134,89 +172,94 @@ function publicMatch(match: MatchRow) {
     venue: match.venue,
     status: match.status,
     score: match.score,
+    scorecard,
     createdAt: match.created_at,
     updatedAt: match.updated_at,
   };
 }
 
-router.use(authenticate);
-
-router.get("/matches", async (_request, response) => {
-  const result = await pool.query<MatchRow>(
-    `SELECT id, slug, title, team_a, team_b, venue, status, score, created_at, updated_at
-     FROM matches
-     ORDER BY created_at DESC, slug`,
-  );
-
-  response.status(200).json({ matches: result.rows.map(publicMatch) });
-});
-
-router.get("/matches/:slug", async (request, response) => {
-  const result = await pool.query<MatchRow>(
-    `SELECT id, slug, title, team_a, team_b, venue, status, score, created_at, updated_at
-     FROM matches
-     WHERE slug = $1`,
-    [request.params.slug],
-  );
-  const match = result.rows[0];
-
-  if (!match) {
-    throw new HttpError(404, "Match not found.");
+function parseSince(value: unknown): number {
+  if (value === undefined) {
+    return 0;
   }
 
-  response.status(200).json({ match: publicMatch(match) });
-});
-
-router.get("/matches/:slug/deliveries", async (request, response) => {
-  const matchResult = await pool.query<{ id: string }>(
-    "SELECT id FROM matches WHERE slug = $1",
-    [request.params.slug],
-  );
-  const match = matchResult.rows[0];
-
-  if (!match) {
-    throw new HttpError(404, "Match not found.");
+  if (typeof value !== "string" || !/^(0|[1-9]\d*)$/.test(value)) {
+    throw new HttpError(400, "since must be a non-negative integer.");
   }
 
-  const deliveries = await pool.query<DeliveryRow>(
-    `SELECT id, over_number, ball_in_over, runs_off_bat, extras, wicket_type,
-            dismissed_player, commentary, created_at
+  const sequence = Number(value);
+  if (!Number.isSafeInteger(sequence) || sequence > maximumSequence) {
+    throw new HttpError(400, "since is outside the supported sequence range.");
+  }
+
+  return sequence;
+}
+
+async function getScorecard(matchId: string): Promise<Scorecard> {
+  const result = await pool.query<DeliveryRow>(
+    `SELECT id, seq, match_id, over_number, ball_in_over, runs_off_bat, extras,
+            is_legal, wicket_type, dismissed_player, commentary, created_at
      FROM deliveries
      WHERE match_id = $1
-     ORDER BY over_number, ball_in_over`,
-    [match.id],
+     ORDER BY seq`,
+    [matchId],
   );
 
-  response.status(200).json({ deliveries: deliveries.rows });
-});
+  return toScorecard(result.rows);
+}
 
-router.post("/admin/matches", requireRole("admin"), async (request, response) => {
-  const body = getRequestBody(request.body);
-  const slug = getSlug(getRequiredString(body, "slug", 100));
-  const title = getRequiredString(body, "title", 200);
-  const teamA = getRequiredString(body, "teamA", 120);
-  const teamB = getRequiredString(body, "teamB", 120);
-  const venue = getRequiredString(body, "venue", 200);
-  const status = getStatus(body.status);
-  const score = getScore(body.score);
-  const result = await pool.query<MatchRow>(
-    `INSERT INTO matches (slug, title, team_a, team_b, venue, status, score)
-     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
-     RETURNING id, slug, title, team_a, team_b, venue, status, score, created_at, updated_at`,
-    [slug, title, teamA, teamB, venue, status, JSON.stringify(score)],
-  );
+export function createMatchesRouter(
+  simulateBall: MatchSimulation = simulateMatchBall,
+): Router {
+  const router = Router();
 
-  response.status(201).json({ match: publicMatch(result.rows[0]) });
-});
+  router.use(authenticate);
 
-router.post(
-  "/admin/matches/:slug/deliveries",
-  requireRole("admin"),
-  async (request, response) => {
-    const body = getRequestBody(request.body);
+  router.get("/matches", async (_request, response) => {
+    const result = await pool.query<MatchRow>(
+      `SELECT id, slug, title, team_a, team_b, venue, status, score, created_at, updated_at
+       FROM matches
+       ORDER BY created_at DESC, slug`,
+    );
+    const matchIds = result.rows.map((match) => match.id);
+    const deliveries =
+      matchIds.length === 0
+        ? []
+        : (
+            await pool.query<DeliveryRow>(
+              `SELECT id, seq, match_id, over_number, ball_in_over, runs_off_bat, extras,
+                      is_legal, wicket_type, dismissed_player, commentary, created_at
+               FROM deliveries
+               WHERE match_id = ANY($1::uuid[])
+               ORDER BY seq`,
+              [matchIds],
+            )
+          ).rows;
+    const deliveriesByMatch = new Map<string, DeliveryRow[]>();
+
+    for (const delivery of deliveries) {
+      const current = deliveriesByMatch.get(delivery.match_id) ?? [];
+      current.push(delivery);
+      deliveriesByMatch.set(delivery.match_id, current);
+    }
+
+    response.status(200).json({
+      matches: result.rows.map((match) =>
+        publicMatch(match, toScorecard(deliveriesByMatch.get(match.id) ?? [])),
+      ),
+    });
+  });
+
+  router.get("/matches/:id/balls", async (request, response) => {
+    const since = parseSince(request.query.since);
+    const matchIdentifier = getPathParam(request.params.id, "id");
     const matchResult = await pool.query<{ id: string }>(
-      "SELECT id FROM matches WHERE slug = $1",
-      [request.params.slug],
+      `SELECT id
+       FROM matches
+       WHERE id::text = $1 OR slug = $1
+       ORDER BY (id::text = $1) DESC
+       LIMIT 1`,
+      [matchIdentifier],
     );
     const match = matchResult.rows[0];
 
@@ -224,25 +267,143 @@ router.post(
       throw new HttpError(404, "Match not found.");
     }
 
-    const overNumber = getInteger(body, "overNumber", 1, smallintMaximum);
-    const ballInOver = getInteger(body, "ballInOver", 1, smallintMaximum);
-    const runsOffBat = getInteger(body, "runsOffBat", 0, smallintMaximum, 0);
-    const extras = getInteger(body, "extras", 0, smallintMaximum, 0);
-    const wicketType = getOptionalString(body, "wicketType", 80);
-    const dismissedPlayer = getOptionalString(body, "dismissedPlayer", 120);
-    const commentary = getOptionalString(body, "commentary", 2_000);
     const result = await pool.query<DeliveryRow>(
-      `INSERT INTO deliveries
-         (match_id, over_number, ball_in_over, runs_off_bat, extras,
-          wicket_type, dismissed_player, commentary)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING id, over_number, ball_in_over, runs_off_bat, extras, wicket_type,
-                 dismissed_player, commentary, created_at`,
-      [match.id, overNumber, ballInOver, runsOffBat, extras, wicketType, dismissedPlayer, commentary],
+      `SELECT id, seq, match_id, over_number, ball_in_over, runs_off_bat, extras,
+              is_legal, wicket_type, dismissed_player, commentary, created_at
+       FROM deliveries
+       WHERE match_id = $1 AND seq > $2
+       ORDER BY seq ASC`,
+      [match.id, since],
     );
 
-    response.status(201).json({ delivery: result.rows[0] });
-  },
-);
+    response.status(200).json({
+      balls: result.rows.sort((left, right) => left.seq - right.seq),
+    });
+  });
 
-export default router;
+  router.get("/matches/:slug", async (request, response) => {
+    const slug = getPathParam(request.params.slug, "slug");
+    const result = await pool.query<MatchRow>(
+      `SELECT id, slug, title, team_a, team_b, venue, status, score, created_at, updated_at
+       FROM matches
+       WHERE slug = $1`,
+      [slug],
+    );
+    const match = result.rows[0];
+
+    if (!match) {
+      throw new HttpError(404, "Match not found.");
+    }
+
+    response.status(200).json({
+      match: publicMatch(match, await getScorecard(match.id)),
+    });
+  });
+
+  router.get("/matches/:slug/deliveries", async (request, response) => {
+    const slug = getPathParam(request.params.slug, "slug");
+    const matchResult = await pool.query<{ id: string }>(
+      "SELECT id FROM matches WHERE slug = $1",
+      [slug],
+    );
+    const match = matchResult.rows[0];
+
+    if (!match) {
+      throw new HttpError(404, "Match not found.");
+    }
+
+    const deliveries = await pool.query<DeliveryRow>(
+      `SELECT id, seq, match_id, over_number, ball_in_over, runs_off_bat, extras,
+              is_legal, wicket_type, dismissed_player, commentary, created_at
+       FROM deliveries
+       WHERE match_id = $1
+       ORDER BY over_number, ball_in_over`,
+      [match.id],
+    );
+
+    response.status(200).json({ deliveries: deliveries.rows });
+  });
+
+  router.post(
+    "/matches/:id/simulate",
+    requireRole("admin"),
+    async (request, response) => {
+      const result = await simulateBall(getPathParam(request.params.id, "id"));
+      response.status(201).json(result);
+    },
+  );
+
+  router.post("/admin/matches", requireRole("admin"), async (request, response) => {
+    const body = getRequestBody(request.body);
+    const slug = getSlug(getRequiredString(body, "slug", 100));
+    const title = getRequiredString(body, "title", 200);
+    const teamA = getRequiredString(body, "teamA", 120);
+    const teamB = getRequiredString(body, "teamB", 120);
+    const venue = getRequiredString(body, "venue", 200);
+    const status = getStatus(body.status);
+    const score = getScore(body.score);
+    const result = await pool.query<MatchRow>(
+      `INSERT INTO matches (slug, title, team_a, team_b, venue, status, score)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+       RETURNING id, slug, title, team_a, team_b, venue, status, score, created_at, updated_at`,
+      [slug, title, teamA, teamB, venue, status, JSON.stringify(score)],
+    );
+    const match = result.rows[0];
+
+    if (!match) {
+      throw new Error("Match creation did not return the created match.");
+    }
+
+    response.status(201).json({ match: publicMatch(match, toScorecard([])) });
+  });
+
+  router.post(
+    "/admin/matches/:slug/deliveries",
+    requireRole("admin"),
+    async (request, response) => {
+      const body = getRequestBody(request.body);
+      const slug = getPathParam(request.params.slug, "slug");
+      const matchResult = await pool.query<{ id: string }>(
+        "SELECT id FROM matches WHERE slug = $1",
+        [slug],
+      );
+      const match = matchResult.rows[0];
+
+      if (!match) {
+        throw new HttpError(404, "Match not found.");
+      }
+
+      const overNumber = getInteger(body, "overNumber", 1, smallintMaximum);
+      const ballInOver = getInteger(body, "ballInOver", 1, smallintMaximum);
+      const runsOffBat = getInteger(body, "runsOffBat", 0, smallintMaximum, 0);
+      const extras = getInteger(body, "extras", 0, smallintMaximum, 0);
+      const isLegal = getIsLegal(body.isLegal);
+      const wicketType = getOptionalString(body, "wicketType", 80);
+      const dismissedPlayer = getOptionalString(body, "dismissedPlayer", 120);
+      const commentary = getOptionalString(body, "commentary", 2_000);
+      const result = await pool.query<DeliveryRow>(
+        `INSERT INTO deliveries
+           (match_id, over_number, ball_in_over, runs_off_bat, extras, is_legal,
+            wicket_type, dismissed_player, commentary)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id, seq, match_id, over_number, ball_in_over, runs_off_bat, extras,
+                   is_legal, wicket_type, dismissed_player, commentary, created_at`,
+        [
+          match.id,
+          overNumber,
+          ballInOver,
+          runsOffBat,
+          extras,
+          isLegal,
+          wicketType,
+          dismissedPlayer,
+          commentary,
+        ],
+      );
+
+      response.status(201).json({ delivery: result.rows[0] });
+    },
+  );
+
+  return router;
+}

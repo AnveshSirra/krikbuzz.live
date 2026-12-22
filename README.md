@@ -24,4 +24,6 @@ npm --prefix server run db:seed
 
 The seeded account emails default to the reserved test addresses `demo-fan@example.test` and `demo-admin@example.test`; override them with `DEMO_FAN_EMAIL` and `DEMO_ADMIN_EMAIL` if needed. Seed passwords must be at least 12 characters and no more than 72 UTF-8 bytes. They are bcrypt-hashed before insertion and are never logged or returned by the API. Rerunning the seed updates those demo accounts to the supplied passwords, so set the desired values before each run.
 
-Start the API with `npm --prefix server run dev`. Signup and login are available at `/api/auth/signup` and `/api/auth/login`. Bearer-token protected match reads are available at `/api/matches` and `/api/matches/:slug/deliveries`; match and delivery writes under `/api/admin` require an admin token. Signup always creates a `fan` account.
+Start the API with `npm --prefix server run dev` after schema setup and seeding. Signup and login are available at `/api/auth/signup` and `/api/auth/login`. Bearer-token protected match reads are available at `/api/matches`, `/api/matches/:slug/deliveries`, and `/api/matches/:id/balls?since=<seq>`. Admins can add matches and deliveries under `/api/admin` and trigger one ball with `POST /api/matches/:id/simulate`; signup always creates a `fan` account.
+
+The server starts a looping simulator for the seeded `demo` match, adding a ball immediately and then every three seconds. It stops cleanly on `SIGINT` or `SIGTERM`.

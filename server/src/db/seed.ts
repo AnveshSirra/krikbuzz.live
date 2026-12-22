@@ -1,5 +1,6 @@
 import { hashPassword, isValidPassword } from "../auth/passwords.js";
 import { getErrorCode, getSafeErrorMessage } from "../http/errors.js";
+import { computeScorecard } from "../scorecard.js";
 import { pool } from "./pool.js";
 
 interface SeedUser {
@@ -10,12 +11,12 @@ interface SeedUser {
 }
 
 const sampleDeliveries = [
-  { over: 1, ball: 1, runs: 1, extras: 0, wicket: null, dismissed: null, commentary: "Worked into the leg side for one." },
-  { over: 1, ball: 2, runs: 0, extras: 2, wicket: null, dismissed: null, commentary: "Wide down the leg side." },
-  { over: 1, ball: 3, runs: 4, extras: 0, wicket: null, dismissed: null, commentary: "Driven through the covers for four." },
-  { over: 1, ball: 4, runs: 1, extras: 1, wicket: null, dismissed: null, commentary: "A single, plus one extra." },
-  { over: 1, ball: 5, runs: 0, extras: 0, wicket: "caught", dismissed: "R. Opener", commentary: "Caught at mid-off." },
-  { over: 1, ball: 6, runs: 4, extras: 0, wicket: null, dismissed: null, commentary: "Pulled away to the boundary." },
+  { over: 1, ball: 1, runs: 1, extras: 0, isLegal: true, wicket: null, dismissed: null, commentary: "Worked into the leg side for one." },
+  { over: 1, ball: 2, runs: 0, extras: 2, isLegal: false, wicket: null, dismissed: null, commentary: "Wide down the leg side." },
+  { over: 1, ball: 3, runs: 4, extras: 0, isLegal: true, wicket: null, dismissed: null, commentary: "Driven through the covers for four." },
+  { over: 1, ball: 4, runs: 1, extras: 1, isLegal: true, wicket: null, dismissed: null, commentary: "A single, plus one extra." },
+  { over: 1, ball: 5, runs: 0, extras: 0, isLegal: true, wicket: "caught", dismissed: "R. Opener", commentary: "Caught at mid-off." },
+  { over: 1, ball: 6, runs: 4, extras: 0, isLegal: true, wicket: null, dismissed: null, commentary: "Pulled away to the boundary." },
 ];
 
 function getSeedUser(
@@ -58,7 +59,7 @@ async function main(): Promise<void> {
                'Krikbuzz Arena', 'live', $1::jsonb)
        ON CONFLICT (slug) DO NOTHING
        RETURNING id`,
-      [JSON.stringify({ innings: 1, runs: 13, wickets: 1, overs: "1.0" })],
+      [JSON.stringify({ innings: 1, runs: 13, wickets: 1, overs: "0.5" })],
     );
     const match =
       matchResult.rows[0] ??
@@ -71,22 +72,57 @@ async function main(): Promise<void> {
     for (const delivery of sampleDeliveries) {
       await client.query(
         `INSERT INTO deliveries
-           (match_id, over_number, ball_in_over, runs_off_bat, extras,
+           (match_id, over_number, ball_in_over, runs_off_bat, extras, is_legal,
             wicket_type, dismissed_player, commentary)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT (match_id, over_number, ball_in_over) DO NOTHING`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (match_id, over_number, ball_in_over) DO UPDATE
+         SET runs_off_bat = EXCLUDED.runs_off_bat,
+             extras = EXCLUDED.extras,
+             is_legal = EXCLUDED.is_legal,
+             wicket_type = EXCLUDED.wicket_type,
+             dismissed_player = EXCLUDED.dismissed_player,
+             commentary = EXCLUDED.commentary`,
         [
           match.id,
           delivery.over,
           delivery.ball,
           delivery.runs,
           delivery.extras,
+          delivery.isLegal,
           delivery.wicket,
           delivery.dismissed,
           delivery.commentary,
         ],
       );
     }
+
+    const deliveryResult = await client.query<{
+      runs_off_bat: number;
+      extras: number;
+      is_legal: boolean;
+      wicket_type: string | null;
+    }>(
+      `SELECT runs_off_bat, extras, is_legal, wicket_type
+       FROM deliveries
+       WHERE match_id = $1
+       ORDER BY seq`,
+      [match.id],
+    );
+    const scorecard = computeScorecard(
+      deliveryResult.rows.map((delivery) => ({
+        runs_bat: delivery.runs_off_bat,
+        runs_extras: delivery.extras,
+        is_legal: delivery.is_legal,
+        is_wicket: delivery.wicket_type !== null,
+      })),
+    );
+    const score = { innings: 1, ...scorecard };
+    await client.query(
+      `UPDATE matches
+       SET score = $2::jsonb, updated_at = now()
+       WHERE id = $1 AND score IS DISTINCT FROM $2::jsonb`,
+      [match.id, JSON.stringify(score)],
+    );
 
     for (const [index, user] of users.entries()) {
       await client.query(

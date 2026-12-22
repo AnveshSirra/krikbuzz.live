@@ -1,5 +1,9 @@
 import { createApp } from "./app.js";
 import { assertRuntimeConfig } from "./config/env.js";
+import { pool } from "./db/pool.js";
+import { getErrorCode, getSafeErrorMessage } from "./http/errors.js";
+import { DemoSimulator } from "./simulator/demoSimulator.js";
+import { simulateMatchBall } from "./simulator/simulateBall.js";
 
 assertRuntimeConfig();
 const port = Number(process.env.PORT ?? 3001);
@@ -9,7 +13,51 @@ if (!Number.isInteger(port) || port < 1 || port > 65_535) {
 }
 
 const app = createApp();
-
-app.listen(port, () => {
+const simulator = new DemoSimulator(
+  async () => {
+    await simulateMatchBall("demo");
+  },
+  3_000,
+);
+const server = app.listen(port, () => {
+  simulator.start();
   console.log(`Krikbuzz Live API listening on port ${port}`);
 });
+
+let shutdownPromise: Promise<void> | undefined;
+
+async function shutdown(signal: NodeJS.Signals): Promise<void> {
+  if (shutdownPromise) {
+    return shutdownPromise;
+  }
+
+  shutdownPromise = (async () => {
+    console.log(`Received ${signal}; stopping demo simulator and API.`);
+    await simulator.stop();
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+
+        resolve();
+      });
+    });
+    await pool.end();
+  })();
+
+  return shutdownPromise;
+}
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => {
+    void shutdown(signal).catch((error: unknown) => {
+      console.error("Server shutdown failed.", {
+        code: getErrorCode(error) ?? "unknown",
+        message: getSafeErrorMessage(error),
+      });
+      process.exitCode = 1;
+    });
+  });
+}

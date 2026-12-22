@@ -3,10 +3,10 @@ import express, {
   type Express,
 } from "express";
 import authRouter from "./routes/auth.js";
-import matchesRouter from "./routes/matches.js";
+import { createMatchesRouter, type MatchSimulation } from "./routes/matches.js";
 import { getErrorCode, getSafeErrorMessage, HttpError } from "./http/errors.js";
 
-export function createApp(): Express {
+export function createApp(options: { simulateBall?: MatchSimulation } = {}): Express {
   const app = express();
 
   app.disable("x-powered-by");
@@ -17,7 +17,7 @@ export function createApp(): Express {
   });
 
   app.use("/api", authRouter);
-  app.use("/api", matchesRouter);
+  app.use("/api", createMatchesRouter(options.simulateBall));
   app.use((_request, response) => {
     response.status(404).json({ error: "Not found." });
   });

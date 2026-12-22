@@ -28,17 +28,24 @@ const statements = [
     ON matches (status, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS deliveries (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    seq INTEGER GENERATED ALWAYS AS IDENTITY,
     match_id UUID NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
     over_number SMALLINT NOT NULL CHECK (over_number >= 1),
     ball_in_over SMALLINT NOT NULL CHECK (ball_in_over >= 1),
     runs_off_bat SMALLINT NOT NULL DEFAULT 0 CHECK (runs_off_bat >= 0),
     extras SMALLINT NOT NULL DEFAULT 0 CHECK (extras >= 0),
+    is_legal BOOLEAN NOT NULL DEFAULT TRUE,
     wicket_type TEXT CHECK (wicket_type IS NULL OR char_length(btrim(wicket_type)) > 0),
     dismissed_player TEXT,
     commentary TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (match_id, over_number, ball_in_over)
   )`,
+  `ALTER TABLE deliveries
+    ADD COLUMN IF NOT EXISTS seq INTEGER GENERATED ALWAYS AS IDENTITY`,
+  `ALTER TABLE deliveries
+    ADD COLUMN IF NOT EXISTS is_legal BOOLEAN NOT NULL DEFAULT TRUE`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS deliveries_seq_unique_idx ON deliveries (seq)`,
   `CREATE INDEX IF NOT EXISTS deliveries_match_position_idx
     ON deliveries (match_id, over_number, ball_in_over)`,
 ];
