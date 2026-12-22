@@ -31,6 +31,7 @@ const simulationResult: SimulationResult = {
     id: "00000000-0000-4000-8000-000000000003",
     seq: 25,
     match_id: "00000000-0000-4000-8000-000000000004",
+    innings: 2,
     over_number: 2,
     ball_in_over: 1,
     runs_off_bat: 4,
@@ -116,9 +117,7 @@ describe("match routes", () => {
         ],
       });
 
-    const response = await fetch(`${baseUrl}/api/matches/demo/balls?since=10`, {
-      headers: { Authorization: `Bearer ${fanToken}` },
-    });
+    const response = await fetch(`${baseUrl}/api/matches/demo/balls?since=10`);
     const body = (await response.json()) as { balls: Array<{ seq: number }> };
 
     expect(response.status).toBe(200);
@@ -133,9 +132,7 @@ describe("match routes", () => {
       .mockResolvedValueOnce({ rows: [{ id: "match-id" }] })
       .mockResolvedValueOnce({ rows: [{ seq: 1, match_id: "match-id" }] });
 
-    const response = await fetch(`${baseUrl}/api/matches/demo/balls`, {
-      headers: { Authorization: `Bearer ${fanToken}` },
-    });
+    const response = await fetch(`${baseUrl}/api/matches/demo/balls`);
 
     expect(response.status).toBe(200);
     expect(queryMock.mock.calls[1][1]).toEqual(["match-id", 0]);
@@ -153,6 +150,8 @@ describe("match routes", () => {
             team_b: "Falcons",
             venue: "Arena",
             status: "live",
+            current_innings: 1,
+            overs_limit: 20,
             score: {},
             created_at: new Date("2026-01-01T00:00:00.000Z"),
             updated_at: new Date("2026-01-01T00:00:00.000Z"),
@@ -165,6 +164,7 @@ describe("match routes", () => {
             id: "ball-2",
             seq: 2,
             match_id: "match-id",
+            innings: 1,
             over_number: 1,
             ball_in_over: 2,
             runs_off_bat: 0,
@@ -179,6 +179,7 @@ describe("match routes", () => {
             id: "ball-1",
             seq: 1,
             match_id: "match-id",
+            innings: 1,
             over_number: 1,
             ball_in_over: 1,
             runs_off_bat: 4,
@@ -192,9 +193,7 @@ describe("match routes", () => {
         ],
       });
 
-    const response = await fetch(`${baseUrl}/api/matches`, {
-      headers: { Authorization: `Bearer ${fanToken}` },
-    });
+    const response = await fetch(`${baseUrl}/api/matches`);
     const body = (await response.json()) as {
       matches: Array<{ slug: string; scorecard: SimulationResult["scorecard"] }>;
     };
@@ -220,6 +219,8 @@ describe("match routes", () => {
           team_b: "Falcons",
           venue: "Arena",
           status: "scheduled",
+          current_innings: 1,
+          overs_limit: 20,
           score: {},
           created_at: new Date("2026-01-01T00:00:00.000Z"),
           updated_at: new Date("2026-01-01T00:00:00.000Z"),

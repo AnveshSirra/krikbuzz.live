@@ -13,6 +13,8 @@ interface MatchRow {
   team_b: string;
   venue: string;
   status: string;
+  current_innings: number;
+  overs_limit: number;
   score: Record<string, unknown>;
   created_at: Date;
   updated_at: Date;
@@ -22,6 +24,7 @@ interface DeliveryRow {
   id: string;
   seq: number;
   match_id: string;
+  innings: number;
   over_number: number;
   ball_in_over: number;
   runs_off_bat: number;
@@ -171,6 +174,8 @@ function publicMatch(match: MatchRow, scorecard: Scorecard) {
     teamB: match.team_b,
     venue: match.venue,
     status: match.status,
+    currentInnings: match.current_innings,
+    oversLimit: match.overs_limit,
     score: match.score,
     scorecard,
     createdAt: match.created_at,
@@ -195,14 +200,14 @@ function parseSince(value: unknown): number {
   return sequence;
 }
 
-async function getScorecard(matchId: string): Promise<Scorecard> {
+async function getScorecard(matchId: string, innings: number): Promise<Scorecard> {
   const result = await pool.query<DeliveryRow>(
-    `SELECT id, seq, match_id, over_number, ball_in_over, runs_off_bat, extras,
+    `SELECT id, seq, match_id, innings, over_number, ball_in_over, runs_off_bat, extras,
             is_legal, wicket_type, dismissed_player, commentary, created_at
      FROM deliveries
-     WHERE match_id = $1
+     WHERE match_id = $1 AND innings = $2
      ORDER BY seq`,
-    [matchId],
+    [matchId, innings],
   );
 
   return toScorecard(result.rows);
@@ -213,11 +218,10 @@ export function createMatchesRouter(
 ): Router {
   const router = Router();
 
-  router.use(authenticate);
-
   router.get("/matches", async (_request, response) => {
     const result = await pool.query<MatchRow>(
-      `SELECT id, slug, title, team_a, team_b, venue, status, score, created_at, updated_at
+      `SELECT id, slug, title, team_a, team_b, venue, status, current_innings,
+              overs_limit, score, created_at, updated_at
        FROM matches
        ORDER BY created_at DESC, slug`,
     );
@@ -227,11 +231,13 @@ export function createMatchesRouter(
         ? []
         : (
             await pool.query<DeliveryRow>(
-              `SELECT id, seq, match_id, over_number, ball_in_over, runs_off_bat, extras,
-                      is_legal, wicket_type, dismissed_player, commentary, created_at
-               FROM deliveries
-               WHERE match_id = ANY($1::uuid[])
-               ORDER BY seq`,
+              `SELECT d.id, d.seq, d.match_id, d.innings, d.over_number, d.ball_in_over,
+                      d.runs_off_bat, d.extras, d.is_legal, d.wicket_type,
+                      d.dismissed_player, d.commentary, d.created_at
+               FROM deliveries d
+               JOIN matches m ON m.id = d.match_id AND m.current_innings = d.innings
+               WHERE d.match_id = ANY($1::uuid[])
+               ORDER BY d.seq`,
               [matchIds],
             )
           ).rows;
@@ -268,7 +274,7 @@ export function createMatchesRouter(
     }
 
     const result = await pool.query<DeliveryRow>(
-      `SELECT id, seq, match_id, over_number, ball_in_over, runs_off_bat, extras,
+      `SELECT id, seq, match_id, innings, over_number, ball_in_over, runs_off_bat, extras,
               is_legal, wicket_type, dismissed_player, commentary, created_at
        FROM deliveries
        WHERE match_id = $1 AND seq > $2
@@ -284,7 +290,8 @@ export function createMatchesRouter(
   router.get("/matches/:slug", async (request, response) => {
     const slug = getPathParam(request.params.slug, "slug");
     const result = await pool.query<MatchRow>(
-      `SELECT id, slug, title, team_a, team_b, venue, status, score, created_at, updated_at
+      `SELECT id, slug, title, team_a, team_b, venue, status, current_innings,
+              overs_limit, score, created_at, updated_at
        FROM matches
        WHERE slug = $1`,
       [slug],
@@ -296,7 +303,7 @@ export function createMatchesRouter(
     }
 
     response.status(200).json({
-      match: publicMatch(match, await getScorecard(match.id)),
+      match: publicMatch(match, await getScorecard(match.id, match.current_innings)),
     });
   });
 
@@ -313,11 +320,11 @@ export function createMatchesRouter(
     }
 
     const deliveries = await pool.query<DeliveryRow>(
-      `SELECT id, seq, match_id, over_number, ball_in_over, runs_off_bat, extras,
+      `SELECT id, seq, match_id, innings, over_number, ball_in_over, runs_off_bat, extras,
               is_legal, wicket_type, dismissed_player, commentary, created_at
        FROM deliveries
        WHERE match_id = $1
-       ORDER BY over_number, ball_in_over`,
+       ORDER BY innings, over_number, ball_in_over`,
       [match.id],
     );
 
@@ -326,6 +333,7 @@ export function createMatchesRouter(
 
   router.post(
     "/matches/:id/simulate",
+    authenticate,
     requireRole("admin"),
     async (request, response) => {
       const result = await simulateBall(getPathParam(request.params.id, "id"));
@@ -333,7 +341,7 @@ export function createMatchesRouter(
     },
   );
 
-  router.post("/admin/matches", requireRole("admin"), async (request, response) => {
+  router.post("/admin/matches", authenticate, requireRole("admin"), async (request, response) => {
     const body = getRequestBody(request.body);
     const slug = getSlug(getRequiredString(body, "slug", 100));
     const title = getRequiredString(body, "title", 200);
@@ -342,11 +350,14 @@ export function createMatchesRouter(
     const venue = getRequiredString(body, "venue", 200);
     const status = getStatus(body.status);
     const score = getScore(body.score);
+    const oversLimit = getInteger(body, "oversLimit", 1, smallintMaximum, 20);
     const result = await pool.query<MatchRow>(
-      `INSERT INTO matches (slug, title, team_a, team_b, venue, status, score)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
-       RETURNING id, slug, title, team_a, team_b, venue, status, score, created_at, updated_at`,
-      [slug, title, teamA, teamB, venue, status, JSON.stringify(score)],
+      `INSERT INTO matches
+         (slug, title, team_a, team_b, venue, status, overs_limit, score)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+       RETURNING id, slug, title, team_a, team_b, venue, status, current_innings,
+                 overs_limit, score, created_at, updated_at`,
+      [slug, title, teamA, teamB, venue, status, oversLimit, JSON.stringify(score)],
     );
     const match = result.rows[0];
 
@@ -359,12 +370,13 @@ export function createMatchesRouter(
 
   router.post(
     "/admin/matches/:slug/deliveries",
+    authenticate,
     requireRole("admin"),
     async (request, response) => {
       const body = getRequestBody(request.body);
       const slug = getPathParam(request.params.slug, "slug");
-      const matchResult = await pool.query<{ id: string }>(
-        "SELECT id FROM matches WHERE slug = $1",
+      const matchResult = await pool.query<{ id: string; current_innings: number }>(
+        "SELECT id, current_innings FROM matches WHERE slug = $1",
         [slug],
       );
       const match = matchResult.rows[0];
@@ -383,13 +395,14 @@ export function createMatchesRouter(
       const commentary = getOptionalString(body, "commentary", 2_000);
       const result = await pool.query<DeliveryRow>(
         `INSERT INTO deliveries
-           (match_id, over_number, ball_in_over, runs_off_bat, extras, is_legal,
+           (match_id, innings, over_number, ball_in_over, runs_off_bat, extras, is_legal,
             wicket_type, dismissed_player, commentary)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING id, seq, match_id, over_number, ball_in_over, runs_off_bat, extras,
-                   is_legal, wicket_type, dismissed_player, commentary, created_at`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         RETURNING id, seq, match_id, innings, over_number, ball_in_over, runs_off_bat,
+                   extras, is_legal, wicket_type, dismissed_player, commentary, created_at`,
         [
           match.id,
+          match.current_innings,
           overNumber,
           ballInOver,
           runsOffBat,

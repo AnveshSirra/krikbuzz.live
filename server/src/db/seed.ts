@@ -53,17 +53,21 @@ async function main(): Promise<void> {
   try {
     await client.query("BEGIN");
 
-    const matchResult = await client.query<{ id: string }>(
+    const matchResult = await client.query<{ id: string; current_innings: number }>(
       `INSERT INTO matches (slug, title, team_a, team_b, venue, status, score)
        VALUES ('demo', 'Krikbuzz Demo: Tigers vs Falcons', 'Tigers', 'Falcons',
                'Krikbuzz Arena', 'live', $1::jsonb)
        ON CONFLICT (slug) DO NOTHING
-       RETURNING id`,
+       RETURNING id, current_innings`,
       [JSON.stringify({ innings: 1, runs: 13, wickets: 1, overs: "0.5" })],
     );
     const match =
       matchResult.rows[0] ??
-      (await client.query<{ id: string }>("SELECT id FROM matches WHERE slug = 'demo'")).rows[0];
+      (
+        await client.query<{ id: string; current_innings: number }>(
+          "SELECT id, current_innings FROM matches WHERE slug = 'demo'",
+        )
+      ).rows[0];
 
     if (!match) {
       throw new Error("Unable to find or create the demo match.");
@@ -72,10 +76,10 @@ async function main(): Promise<void> {
     for (const delivery of sampleDeliveries) {
       await client.query(
         `INSERT INTO deliveries
-           (match_id, over_number, ball_in_over, runs_off_bat, extras, is_legal,
+           (match_id, innings, over_number, ball_in_over, runs_off_bat, extras, is_legal,
             wicket_type, dismissed_player, commentary)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         ON CONFLICT (match_id, over_number, ball_in_over) DO UPDATE
+         VALUES ($1, 1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (match_id, innings, over_number, ball_in_over) DO UPDATE
          SET runs_off_bat = EXCLUDED.runs_off_bat,
              extras = EXCLUDED.extras,
              is_legal = EXCLUDED.is_legal,
@@ -104,9 +108,9 @@ async function main(): Promise<void> {
     }>(
       `SELECT runs_off_bat, extras, is_legal, wicket_type
        FROM deliveries
-       WHERE match_id = $1
+       WHERE match_id = $1 AND innings = $2
        ORDER BY seq`,
-      [match.id],
+      [match.id, match.current_innings],
     );
     const scorecard = computeScorecard(
       deliveryResult.rows.map((delivery) => ({

@@ -20,16 +20,25 @@ const statements = [
     venue TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'scheduled'
       CHECK (status IN ('scheduled', 'live', 'completed', 'abandoned')),
+    current_innings INTEGER NOT NULL DEFAULT 1 CHECK (current_innings >= 1),
+    overs_limit SMALLINT NOT NULL DEFAULT 20 CHECK (overs_limit >= 1),
     score JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(score) = 'object'),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
   `CREATE INDEX IF NOT EXISTS matches_status_created_at_idx
     ON matches (status, created_at DESC)`,
+  `ALTER TABLE matches
+    ADD COLUMN IF NOT EXISTS current_innings INTEGER NOT NULL DEFAULT 1
+      CHECK (current_innings >= 1)`,
+  `ALTER TABLE matches
+    ADD COLUMN IF NOT EXISTS overs_limit SMALLINT NOT NULL DEFAULT 20
+      CHECK (overs_limit >= 1)`,
   `CREATE TABLE IF NOT EXISTS deliveries (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     seq INTEGER GENERATED ALWAYS AS IDENTITY,
     match_id UUID NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+    innings INTEGER NOT NULL DEFAULT 1 CHECK (innings >= 1),
     over_number SMALLINT NOT NULL CHECK (over_number >= 1),
     ball_in_over SMALLINT NOT NULL CHECK (ball_in_over >= 1),
     runs_off_bat SMALLINT NOT NULL DEFAULT 0 CHECK (runs_off_bat >= 0),
@@ -38,14 +47,22 @@ const statements = [
     wicket_type TEXT CHECK (wicket_type IS NULL OR char_length(btrim(wicket_type)) > 0),
     dismissed_player TEXT,
     commentary TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE (match_id, over_number, ball_in_over)
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
   `ALTER TABLE deliveries
     ADD COLUMN IF NOT EXISTS seq INTEGER GENERATED ALWAYS AS IDENTITY`,
   `ALTER TABLE deliveries
     ADD COLUMN IF NOT EXISTS is_legal BOOLEAN NOT NULL DEFAULT TRUE`,
+  `ALTER TABLE deliveries
+    ADD COLUMN IF NOT EXISTS innings INTEGER NOT NULL DEFAULT 1
+      CHECK (innings >= 1)`,
+  `ALTER TABLE deliveries
+    DROP CONSTRAINT IF EXISTS deliveries_match_id_over_number_ball_in_over_key`,
   `CREATE UNIQUE INDEX IF NOT EXISTS deliveries_seq_unique_idx ON deliveries (seq)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS deliveries_match_innings_position_unique_idx
+    ON deliveries (match_id, innings, over_number, ball_in_over)`,
+  `CREATE INDEX IF NOT EXISTS deliveries_match_innings_seq_idx
+    ON deliveries (match_id, innings, seq)`,
   `CREATE INDEX IF NOT EXISTS deliveries_match_position_idx
     ON deliveries (match_id, over_number, ball_in_over)`,
 ];

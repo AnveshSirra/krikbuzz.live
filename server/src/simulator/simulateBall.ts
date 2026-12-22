@@ -7,6 +7,8 @@ interface MatchRow {
   id: string;
   slug: string;
   status: string;
+  current_innings: number;
+  overs_limit: number;
   score: Record<string, unknown>;
 }
 
@@ -14,6 +16,7 @@ interface BallRow {
   id: string;
   seq: number;
   match_id: string;
+  innings: number;
   over_number: number;
   ball_in_over: number;
   runs_off_bat: number;
@@ -107,7 +110,7 @@ export async function simulateMatchBall(matchIdentifier: string): Promise<Simula
     await client.query("BEGIN");
 
     const matchResult = await client.query<MatchRow>(
-      `SELECT id, slug, status, score
+      `SELECT id, slug, status, current_innings, overs_limit, score
        FROM matches
        WHERE id::text = $1 OR slug = $1
        ORDER BY (id::text = $1) DESC
@@ -121,17 +124,35 @@ export async function simulateMatchBall(matchIdentifier: string): Promise<Simula
       throw new HttpError(404, "Match not found.");
     }
 
+    let innings = match.current_innings;
+    let startingNewInnings = false;
+
     if (match.status === "completed" || match.status === "abandoned") {
-      throw new HttpError(409, "A completed or abandoned match cannot be simulated.");
+      if (match.slug !== "demo") {
+        throw new HttpError(409, "A completed or abandoned match cannot be simulated.");
+      }
+
+      if (innings >= 2_147_483_647) {
+        throw new HttpError(409, "The demo match has reached the supported innings limit.");
+      }
+
+      innings += 1;
+      startingNewInnings = true;
+      await client.query(
+        `UPDATE matches
+         SET current_innings = $2, status = 'live', score = '{}'::jsonb, updated_at = now()
+         WHERE id = $1`,
+        [match.id, innings],
+      );
     }
 
     const previousResult = await client.query<PreviousBall>(
       `SELECT over_number, ball_in_over
        FROM deliveries
-       WHERE match_id = $1
+       WHERE match_id = $1 AND innings = $2
        ORDER BY seq DESC
        LIMIT 1`,
-      [match.id],
+      [match.id, innings],
     );
     const previousBall = previousResult.rows[0];
     let overNumber = previousBall?.over_number ?? 1;
@@ -141,8 +162,8 @@ export async function simulateMatchBall(matchIdentifier: string): Promise<Simula
       const legalCountResult = await client.query<{ legal_balls: number }>(
         `SELECT count(*)::int AS legal_balls
          FROM deliveries
-         WHERE match_id = $1 AND over_number = $2 AND is_legal = TRUE`,
-        [match.id, previousBall.over_number],
+         WHERE match_id = $1 AND innings = $2 AND over_number = $3 AND is_legal = TRUE`,
+        [match.id, innings, previousBall.over_number],
       );
       const legalBallsInOver = legalCountResult.rows[0]?.legal_balls ?? 0;
 
@@ -160,13 +181,14 @@ export async function simulateMatchBall(matchIdentifier: string): Promise<Simula
     const outcome = createOutcome();
     const ballResult = await client.query<BallRow>(
       `INSERT INTO deliveries
-         (match_id, over_number, ball_in_over, runs_off_bat, extras, is_legal,
+         (match_id, innings, over_number, ball_in_over, runs_off_bat, extras, is_legal,
           wicket_type, dismissed_player, commentary)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-       RETURNING id, seq, match_id, over_number, ball_in_over, runs_off_bat,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       RETURNING id, seq, match_id, innings, over_number, ball_in_over, runs_off_bat,
                  extras, is_legal, wicket_type, dismissed_player, commentary, created_at`,
       [
         match.id,
+        innings,
         overNumber,
         ballInOver,
         outcome.runsOffBat,
@@ -186,18 +208,24 @@ export async function simulateMatchBall(matchIdentifier: string): Promise<Simula
     const scoringResult = await client.query<ScoringBall>(
       `SELECT runs_off_bat, extras, is_legal, wicket_type
        FROM deliveries
-       WHERE match_id = $1
+       WHERE match_id = $1 AND innings = $2
        ORDER BY seq`,
-      [match.id],
+      [match.id, innings],
     );
     const scorecard = toScorecard(scoringResult.rows);
-    const score = { ...match.score, ...scorecard };
+    const score = {
+      ...(startingNewInnings ? {} : match.score),
+      innings,
+      ...scorecard,
+    };
+    const isInningsComplete =
+      scorecard.legalBalls >= match.overs_limit * 6 || scorecard.wickets >= 10;
 
     await client.query(
       `UPDATE matches
-       SET status = 'live', score = $2::jsonb, updated_at = now()
+       SET status = $3, current_innings = $2, score = $4::jsonb, updated_at = now()
        WHERE id = $1`,
-      [match.id, JSON.stringify(score)],
+      [match.id, innings, isInningsComplete ? "completed" : "live", JSON.stringify(score)],
     );
     await client.query("COMMIT");
 
