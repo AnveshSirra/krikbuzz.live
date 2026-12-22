@@ -1,6 +1,7 @@
 import { hashPassword, isValidPassword } from "../auth/passwords.js";
 import { getErrorCode, getSafeErrorMessage } from "../http/errors.js";
 import { computeScorecard } from "../scorecard.js";
+import { FALCONS_PLAYERS, TIGERS_PLAYERS } from "../simulator/players.js";
 import { pool } from "./pool.js";
 
 interface SeedUser {
@@ -11,12 +12,12 @@ interface SeedUser {
 }
 
 const sampleDeliveries = [
-  { over: 1, ball: 1, runs: 1, extras: 0, isLegal: true, wicket: null, dismissed: null, commentary: "Worked into the leg side for one." },
-  { over: 1, ball: 2, runs: 0, extras: 2, isLegal: false, wicket: null, dismissed: null, commentary: "Wide down the leg side." },
-  { over: 1, ball: 3, runs: 4, extras: 0, isLegal: true, wicket: null, dismissed: null, commentary: "Driven through the covers for four." },
-  { over: 1, ball: 4, runs: 1, extras: 1, isLegal: true, wicket: null, dismissed: null, commentary: "A single, plus one extra." },
-  { over: 1, ball: 5, runs: 0, extras: 0, isLegal: true, wicket: "caught", dismissed: "R. Opener", commentary: "Caught at mid-off." },
-  { over: 1, ball: 6, runs: 4, extras: 0, isLegal: true, wicket: null, dismissed: null, commentary: "Pulled away to the boundary." },
+  { over: 1, ball: 1, runs: 1, extras: 0, isLegal: true, wicket: null, dismissed: null, striker: TIGERS_PLAYERS[0], nonStriker: TIGERS_PLAYERS[1], bowler: FALCONS_PLAYERS[0], commentary: "Worked into the leg side for one." },
+  { over: 1, ball: 2, runs: 0, extras: 2, isLegal: false, wicket: null, dismissed: null, striker: TIGERS_PLAYERS[1], nonStriker: TIGERS_PLAYERS[0], bowler: FALCONS_PLAYERS[0], commentary: "Wide down the leg side." },
+  { over: 1, ball: 3, runs: 4, extras: 0, isLegal: true, wicket: null, dismissed: null, striker: TIGERS_PLAYERS[1], nonStriker: TIGERS_PLAYERS[0], bowler: FALCONS_PLAYERS[0], commentary: "Driven through the covers for four." },
+  { over: 1, ball: 4, runs: 1, extras: 1, isLegal: true, wicket: null, dismissed: null, striker: TIGERS_PLAYERS[1], nonStriker: TIGERS_PLAYERS[0], bowler: FALCONS_PLAYERS[0], commentary: "A single, plus one extra." },
+  { over: 1, ball: 5, runs: 0, extras: 0, isLegal: true, wicket: "caught", dismissed: TIGERS_PLAYERS[0], striker: TIGERS_PLAYERS[0], nonStriker: TIGERS_PLAYERS[1], bowler: FALCONS_PLAYERS[0], commentary: "Caught at mid-off." },
+  { over: 1, ball: 6, runs: 4, extras: 0, isLegal: true, wicket: null, dismissed: null, striker: TIGERS_PLAYERS[2], nonStriker: TIGERS_PLAYERS[1], bowler: FALCONS_PLAYERS[0], commentary: "Pulled away to the boundary." },
 ];
 
 function getSeedUser(
@@ -35,7 +36,7 @@ function getSeedUser(
 
   if (!password || !isValidPassword(password)) {
     throw new Error(
-      `${passwordVariable} must be set to a password of at least 12 characters and no more than 72 UTF-8 bytes.`,
+      `${passwordVariable} must be set to a password of at least 8 characters and no more than 72 UTF-8 bytes.`,
     );
   }
 
@@ -77,14 +78,17 @@ async function main(): Promise<void> {
       await client.query(
         `INSERT INTO deliveries
            (match_id, innings, over_number, ball_in_over, runs_off_bat, extras, is_legal,
-            wicket_type, dismissed_player, commentary)
-         VALUES ($1, 1, $2, $3, $4, $5, $6, $7, $8, $9)
+            wicket_type, dismissed_player, striker, non_striker, bowler, commentary)
+         VALUES ($1, 1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          ON CONFLICT (match_id, innings, over_number, ball_in_over) DO UPDATE
          SET runs_off_bat = EXCLUDED.runs_off_bat,
              extras = EXCLUDED.extras,
              is_legal = EXCLUDED.is_legal,
              wicket_type = EXCLUDED.wicket_type,
              dismissed_player = EXCLUDED.dismissed_player,
+             striker = EXCLUDED.striker,
+             non_striker = EXCLUDED.non_striker,
+             bowler = EXCLUDED.bowler,
              commentary = EXCLUDED.commentary`,
         [
           match.id,
@@ -95,6 +99,9 @@ async function main(): Promise<void> {
           delivery.isLegal,
           delivery.wicket,
           delivery.dismissed,
+          delivery.striker,
+          delivery.nonStriker,
+          delivery.bowler,
           delivery.commentary,
         ],
       );
@@ -120,7 +127,7 @@ async function main(): Promise<void> {
         is_wicket: delivery.wicket_type !== null,
       })),
     );
-    const score = { innings: 1, ...scorecard };
+    const score = { innings: match.current_innings, ...scorecard };
     await client.query(
       `UPDATE matches
        SET score = $2::jsonb, updated_at = now()

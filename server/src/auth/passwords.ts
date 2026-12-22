@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 const BCRYPT_ROUNDS = 12;
 
 export function isValidPassword(password: string): boolean {
-  return Array.from(password).length >= 12 && Buffer.byteLength(password, "utf8") <= 72;
+  return Array.from(password).length >= 8 && Buffer.byteLength(password, "utf8") <= 72;
 }
 
 export function isSupportedPasswordForLogin(password: string): boolean {

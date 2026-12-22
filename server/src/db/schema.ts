@@ -46,6 +46,9 @@ const statements = [
     is_legal BOOLEAN NOT NULL DEFAULT TRUE,
     wicket_type TEXT CHECK (wicket_type IS NULL OR char_length(btrim(wicket_type)) > 0),
     dismissed_player TEXT,
+    striker TEXT,
+    non_striker TEXT,
+    bowler TEXT,
     commentary TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
@@ -56,6 +59,9 @@ const statements = [
   `ALTER TABLE deliveries
     ADD COLUMN IF NOT EXISTS innings INTEGER NOT NULL DEFAULT 1
       CHECK (innings >= 1)`,
+  `ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS striker TEXT`,
+  `ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS non_striker TEXT`,
+  `ALTER TABLE deliveries ADD COLUMN IF NOT EXISTS bowler TEXT`,
   `ALTER TABLE deliveries
     DROP CONSTRAINT IF EXISTS deliveries_match_id_over_number_ball_in_over_key`,
   `CREATE UNIQUE INDEX IF NOT EXISTS deliveries_seq_unique_idx ON deliveries (seq)`,

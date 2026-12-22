@@ -17,7 +17,7 @@ const simulator = new DemoSimulator(
   async () => {
     await simulateMatchBall("demo");
   },
-  3_000,
+  2_000,
 );
 const server = app.listen(port, () => {
   simulator.start();

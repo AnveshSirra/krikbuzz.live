@@ -32,6 +32,9 @@ interface DeliveryRow {
   is_legal: boolean;
   wicket_type: string | null;
   dismissed_player: string | null;
+  striker: string | null;
+  non_striker: string | null;
+  bowler: string | null;
   commentary: string | null;
   created_at: Date;
 }
@@ -167,7 +170,7 @@ function toScorecard(deliveries: readonly DeliveryRow[]): Scorecard {
 
 function publicMatch(match: MatchRow, scorecard: Scorecard) {
   return {
-    id: match.id,
+    id: match.slug === "demo" ? "demo" : match.id,
     slug: match.slug,
     title: match.title,
     teamA: match.team_a,
@@ -180,6 +183,13 @@ function publicMatch(match: MatchRow, scorecard: Scorecard) {
     scorecard,
     createdAt: match.created_at,
     updatedAt: match.updated_at,
+  };
+}
+
+function publicDelivery(delivery: DeliveryRow, matchSlug: string): DeliveryRow {
+  return {
+    ...delivery,
+    match_id: matchSlug === "demo" ? "demo" : delivery.match_id,
   };
 }
 
@@ -203,7 +213,8 @@ function parseSince(value: unknown): number {
 async function getScorecard(matchId: string, innings: number): Promise<Scorecard> {
   const result = await pool.query<DeliveryRow>(
     `SELECT id, seq, match_id, innings, over_number, ball_in_over, runs_off_bat, extras,
-            is_legal, wicket_type, dismissed_player, commentary, created_at
+            is_legal, wicket_type, dismissed_player, striker, non_striker, bowler,
+            commentary, created_at
      FROM deliveries
      WHERE match_id = $1 AND innings = $2
      ORDER BY seq`,
@@ -233,7 +244,8 @@ export function createMatchesRouter(
             await pool.query<DeliveryRow>(
               `SELECT d.id, d.seq, d.match_id, d.innings, d.over_number, d.ball_in_over,
                       d.runs_off_bat, d.extras, d.is_legal, d.wicket_type,
-                      d.dismissed_player, d.commentary, d.created_at
+                      d.dismissed_player, d.striker, d.non_striker, d.bowler,
+                      d.commentary, d.created_at
                FROM deliveries d
                JOIN matches m ON m.id = d.match_id AND m.current_innings = d.innings
                WHERE d.match_id = ANY($1::uuid[])
@@ -259,8 +271,8 @@ export function createMatchesRouter(
   router.get("/matches/:id/balls", async (request, response) => {
     const since = parseSince(request.query.since);
     const matchIdentifier = getPathParam(request.params.id, "id");
-    const matchResult = await pool.query<{ id: string }>(
-      `SELECT id
+    const matchResult = await pool.query<{ id: string; slug: string }>(
+      `SELECT id, slug
        FROM matches
        WHERE id::text = $1 OR slug = $1
        ORDER BY (id::text = $1) DESC
@@ -275,7 +287,8 @@ export function createMatchesRouter(
 
     const result = await pool.query<DeliveryRow>(
       `SELECT id, seq, match_id, innings, over_number, ball_in_over, runs_off_bat, extras,
-              is_legal, wicket_type, dismissed_player, commentary, created_at
+              is_legal, wicket_type, dismissed_player, striker, non_striker, bowler,
+              commentary, created_at
        FROM deliveries
        WHERE match_id = $1 AND seq > $2
        ORDER BY seq ASC`,
@@ -283,7 +296,9 @@ export function createMatchesRouter(
     );
 
     response.status(200).json({
-      balls: result.rows.sort((left, right) => left.seq - right.seq),
+      balls: result.rows
+        .sort((left, right) => left.seq - right.seq)
+        .map((delivery) => publicDelivery(delivery, match.slug)),
     });
   });
 
@@ -293,7 +308,9 @@ export function createMatchesRouter(
       `SELECT id, slug, title, team_a, team_b, venue, status, current_innings,
               overs_limit, score, created_at, updated_at
        FROM matches
-       WHERE slug = $1`,
+       WHERE slug = $1 OR id::text = $1
+       ORDER BY (id::text = $1) DESC
+       LIMIT 1`,
       [slug],
     );
     const match = result.rows[0];
@@ -309,8 +326,12 @@ export function createMatchesRouter(
 
   router.get("/matches/:slug/deliveries", async (request, response) => {
     const slug = getPathParam(request.params.slug, "slug");
-    const matchResult = await pool.query<{ id: string }>(
-      "SELECT id FROM matches WHERE slug = $1",
+    const matchResult = await pool.query<{ id: string; slug: string }>(
+      `SELECT id, slug
+       FROM matches
+       WHERE slug = $1 OR id::text = $1
+       ORDER BY (id::text = $1) DESC
+       LIMIT 1`,
       [slug],
     );
     const match = matchResult.rows[0];
@@ -321,14 +342,17 @@ export function createMatchesRouter(
 
     const deliveries = await pool.query<DeliveryRow>(
       `SELECT id, seq, match_id, innings, over_number, ball_in_over, runs_off_bat, extras,
-              is_legal, wicket_type, dismissed_player, commentary, created_at
+              is_legal, wicket_type, dismissed_player, striker, non_striker, bowler,
+              commentary, created_at
        FROM deliveries
        WHERE match_id = $1
        ORDER BY innings, over_number, ball_in_over`,
       [match.id],
     );
 
-    response.status(200).json({ deliveries: deliveries.rows });
+    response.status(200).json({
+      deliveries: deliveries.rows.map((delivery) => publicDelivery(delivery, match.slug)),
+    });
   });
 
   router.post(
@@ -375,8 +399,12 @@ export function createMatchesRouter(
     async (request, response) => {
       const body = getRequestBody(request.body);
       const slug = getPathParam(request.params.slug, "slug");
-      const matchResult = await pool.query<{ id: string; current_innings: number }>(
-        "SELECT id, current_innings FROM matches WHERE slug = $1",
+      const matchResult = await pool.query<{
+        id: string;
+        slug: string;
+        current_innings: number;
+      }>(
+        "SELECT id, slug, current_innings FROM matches WHERE slug = $1",
         [slug],
       );
       const match = matchResult.rows[0];
@@ -392,14 +420,18 @@ export function createMatchesRouter(
       const isLegal = getIsLegal(body.isLegal);
       const wicketType = getOptionalString(body, "wicketType", 80);
       const dismissedPlayer = getOptionalString(body, "dismissedPlayer", 120);
+      const striker = getOptionalString(body, "striker", 120);
+      const nonStriker = getOptionalString(body, "nonStriker", 120);
+      const bowler = getOptionalString(body, "bowler", 120);
       const commentary = getOptionalString(body, "commentary", 2_000);
       const result = await pool.query<DeliveryRow>(
         `INSERT INTO deliveries
            (match_id, innings, over_number, ball_in_over, runs_off_bat, extras, is_legal,
-            wicket_type, dismissed_player, commentary)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            wicket_type, dismissed_player, striker, non_striker, bowler, commentary)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          RETURNING id, seq, match_id, innings, over_number, ball_in_over, runs_off_bat,
-                   extras, is_legal, wicket_type, dismissed_player, commentary, created_at`,
+                   extras, is_legal, wicket_type, dismissed_player, striker, non_striker,
+                   bowler, commentary, created_at`,
         [
           match.id,
           match.current_innings,
@@ -410,11 +442,19 @@ export function createMatchesRouter(
           isLegal,
           wicketType,
           dismissedPlayer,
+          striker,
+          nonStriker,
+          bowler,
           commentary,
         ],
       );
 
-      response.status(201).json({ delivery: result.rows[0] });
+      const delivery = result.rows[0];
+      if (!delivery) {
+        throw new Error("Delivery creation did not return the created delivery.");
+      }
+
+      response.status(201).json({ delivery: publicDelivery(delivery, match.slug) });
     },
   );
 

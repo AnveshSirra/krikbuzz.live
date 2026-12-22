@@ -6,7 +6,7 @@ export class DemoSimulator {
 
   constructor(
     private readonly tick: () => Promise<void>,
-    private readonly intervalMs = 3_000,
+    private readonly intervalMs = 2_000,
     private readonly onError: (error: unknown) => void = (error) => {
       console.error("Demo simulator tick failed.", {
         code: getErrorCode(error) ?? "unknown",

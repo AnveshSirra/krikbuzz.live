@@ -2,6 +2,10 @@ import { randomInt } from "node:crypto";
 import { pool } from "../db/pool.js";
 import { HttpError } from "../http/errors.js";
 import { computeScorecard, type Scorecard } from "../scorecard.js";
+import {
+  getNextDeliveryPlayers,
+  type DeliveryPlayerHistory,
+} from "./players.js";
 
 interface MatchRow {
   id: string;
@@ -24,13 +28,11 @@ interface BallRow {
   is_legal: boolean;
   wicket_type: string | null;
   dismissed_player: string | null;
+  striker: string | null;
+  non_striker: string | null;
+  bowler: string | null;
   commentary: string;
   created_at: Date;
-}
-
-interface PreviousBall {
-  over_number: number;
-  ball_in_over: number;
 }
 
 interface ScoringBall {
@@ -45,17 +47,16 @@ export interface SimulationResult {
   scorecard: Scorecard;
 }
 
-interface BallOutcome {
+export interface BallOutcome {
   runsOffBat: number;
   extras: number;
   isLegal: boolean;
   wicketType: string | null;
-  dismissedPlayer: string | null;
   commentary: string;
 }
 
-function createOutcome(): BallOutcome {
-  const extraRoll = randomInt(100);
+export function createOutcome(randomInteger: (maximum: number) => number = randomInt): BallOutcome {
+  const extraRoll = randomInteger(100);
 
   if (extraRoll < 7) {
     return {
@@ -63,7 +64,6 @@ function createOutcome(): BallOutcome {
       extras: 1,
       isLegal: false,
       wicketType: null,
-      dismissedPlayer: null,
       commentary: "Wide.",
     };
   }
@@ -74,20 +74,18 @@ function createOutcome(): BallOutcome {
       extras: 1,
       isLegal: false,
       wicketType: null,
-      dismissedPlayer: null,
       commentary: "No ball.",
     };
   }
 
-  const runsOffBat = [0, 1, 1, 2, 3, 4, 6][randomInt(7)];
-  const isWicket = randomInt(100) < 4;
+  const runsOffBat = [0, 1, 1, 2, 3, 4, 6][randomInteger(7)] ?? 0;
+  const isWicket = randomInteger(100) < 4;
 
   return {
-    runsOffBat,
+    runsOffBat: isWicket ? 0 : runsOffBat,
     extras: 0,
     isLegal: true,
     wicketType: isWicket ? "bowled" : null,
-    dismissedPlayer: isWicket ? "Demo Batter" : null,
     commentary: isWicket ? "Bowled! A wicket falls." : `Played for ${runsOffBat}.`,
   };
 }
@@ -103,7 +101,10 @@ function toScorecard(deliveries: readonly ScoringBall[]): Scorecard {
   );
 }
 
-export async function simulateMatchBall(matchIdentifier: string): Promise<SimulationResult> {
+export async function simulateMatchBall(
+  matchIdentifier: string,
+  randomInteger: (maximum: number) => number = randomInt,
+): Promise<SimulationResult> {
   const client = await pool.connect();
 
   try {
@@ -146,56 +147,43 @@ export async function simulateMatchBall(matchIdentifier: string): Promise<Simula
       );
     }
 
-    const previousResult = await client.query<PreviousBall>(
-      `SELECT over_number, ball_in_over
+    const historyResult = await client.query<DeliveryPlayerHistory>(
+      `SELECT over_number, ball_in_over, runs_off_bat, is_legal, wicket_type,
+              dismissed_player, striker, non_striker, bowler
        FROM deliveries
        WHERE match_id = $1 AND innings = $2
-       ORDER BY seq DESC
-       LIMIT 1`,
+       ORDER BY seq`,
       [match.id, innings],
     );
-    const previousBall = previousResult.rows[0];
-    let overNumber = previousBall?.over_number ?? 1;
-    let ballInOver = 1;
+    const assignment = getNextDeliveryPlayers(historyResult.rows, innings);
 
-    if (previousBall) {
-      const legalCountResult = await client.query<{ legal_balls: number }>(
-        `SELECT count(*)::int AS legal_balls
-         FROM deliveries
-         WHERE match_id = $1 AND innings = $2 AND over_number = $3 AND is_legal = TRUE`,
-        [match.id, innings, previousBall.over_number],
-      );
-      const legalBallsInOver = legalCountResult.rows[0]?.legal_balls ?? 0;
-
-      if (legalBallsInOver >= 6) {
-        overNumber += 1;
-      } else {
-        ballInOver = previousBall.ball_in_over + 1;
-      }
-    }
-
-    if (overNumber > 32_767 || ballInOver > 32_767) {
+    if (assignment.overNumber > 32_767 || assignment.ballInOver > 32_767) {
       throw new HttpError(409, "The match has reached the supported delivery limit.");
     }
 
-    const outcome = createOutcome();
+    const outcome = createOutcome(randomInteger);
+    const dismissedPlayer = outcome.wicketType === null ? null : assignment.striker;
     const ballResult = await client.query<BallRow>(
       `INSERT INTO deliveries
          (match_id, innings, over_number, ball_in_over, runs_off_bat, extras, is_legal,
-          wicket_type, dismissed_player, commentary)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+          wicket_type, dismissed_player, striker, non_striker, bowler, commentary)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
        RETURNING id, seq, match_id, innings, over_number, ball_in_over, runs_off_bat,
-                 extras, is_legal, wicket_type, dismissed_player, commentary, created_at`,
+                 extras, is_legal, wicket_type, dismissed_player, striker, non_striker,
+                 bowler, commentary, created_at`,
       [
         match.id,
         innings,
-        overNumber,
-        ballInOver,
+        assignment.overNumber,
+        assignment.ballInOver,
         outcome.runsOffBat,
         outcome.extras,
         outcome.isLegal,
         outcome.wicketType,
-        outcome.dismissedPlayer,
+        dismissedPlayer,
+        assignment.striker,
+        assignment.nonStriker,
+        assignment.bowler,
         outcome.commentary,
       ],
     );
@@ -229,7 +217,10 @@ export async function simulateMatchBall(matchIdentifier: string): Promise<Simula
     );
     await client.query("COMMIT");
 
-    return { ball, scorecard };
+    return {
+      ball: { ...ball, match_id: match.slug === "demo" ? "demo" : match.id },
+      scorecard,
+    };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

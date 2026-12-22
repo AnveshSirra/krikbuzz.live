@@ -42,7 +42,7 @@ router.post("/auth/signup", async (request, response) => {
   }
 
   if (typeof password !== "string" || !isValidPassword(password)) {
-    throw new HttpError(400, "Password must be at least 12 characters and no more than 72 UTF-8 bytes.");
+    throw new HttpError(400, "Password must be at least 8 characters and no more than 72 UTF-8 bytes.");
   }
 
   const normalizedEmail = email.trim().toLowerCase();

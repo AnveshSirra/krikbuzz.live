@@ -11,9 +11,12 @@ describe("password helpers", () => {
     expect(await verifyPassword("different-password", hash)).toBe(false);
   });
 
-  it("rejects passwords that are too short or exceed bcrypt's byte limit", () => {
-    expect(isValidPassword("short")).toBe(false);
+  it("accepts eight characters and rejects shorter passwords or values over 72 UTF-8 bytes", () => {
+    expect(isValidPassword("1234567")).toBe(false);
+    expect(isValidPassword("12345678")).toBe(true);
     expect(isValidPassword("a".repeat(73))).toBe(false);
+    expect(isValidPassword("😀".repeat(18))).toBe(true);
+    expect(isValidPassword("😀".repeat(19))).toBe(false);
     expect(isValidPassword("valid-password-123")).toBe(true);
   });
 });

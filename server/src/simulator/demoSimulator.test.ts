@@ -9,13 +9,13 @@ describe("DemoSimulator", () => {
   it("ticks immediately and at the configured interval until stopped", async () => {
     vi.useFakeTimers();
     const tick = vi.fn().mockResolvedValue(undefined);
-    const simulator = new DemoSimulator(tick, 3_000);
+    const simulator = new DemoSimulator(tick, 2_000);
 
     simulator.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(tick).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(2_000);
     expect(tick).toHaveBeenCalledTimes(2);
     expect(simulator.isRunning).toBe(true);
 

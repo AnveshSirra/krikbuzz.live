@@ -39,6 +39,9 @@ const simulationResult: SimulationResult = {
     is_legal: true,
     wicket_type: null,
     dismissed_player: null,
+    striker: null,
+    non_striker: null,
+    bowler: null,
     commentary: "Played for 4.",
     created_at: new Date("2026-01-01T00:00:00.000Z"),
   },
@@ -109,27 +112,41 @@ describe("match routes", () => {
 
   it("returns only balls with seq greater than since, ordered by seq", async () => {
     queryMock
-      .mockResolvedValueOnce({ rows: [{ id: "match-id" }] })
+      .mockResolvedValueOnce({ rows: [{ id: "match-id", slug: "demo" }] })
       .mockResolvedValueOnce({
         rows: [
-          { seq: 12, match_id: "match-id" },
-          { seq: 11, match_id: "match-id" },
+          { seq: 12, match_id: "match-id", striker: "Arjun Rao", non_striker: "Kabir Sen", bowler: "Dev Malhotra" },
+          { seq: 11, match_id: "match-id", striker: "Kabir Sen", non_striker: "Arjun Rao", bowler: "Dev Malhotra" },
         ],
       });
 
     const response = await fetch(`${baseUrl}/api/matches/demo/balls?since=10`);
-    const body = (await response.json()) as { balls: Array<{ seq: number }> };
+    const body = (await response.json()) as {
+      balls: Array<{
+        seq: number;
+        match_id: string;
+        striker: string;
+        non_striker: string;
+        bowler: string;
+      }>;
+    };
 
     expect(response.status).toBe(200);
     expect(Object.keys(body)).toEqual(["balls"]);
     expect(body.balls.map((ball) => ball.seq)).toEqual([11, 12]);
+    expect(body.balls[0]).toMatchObject({
+      match_id: "demo",
+      striker: "Kabir Sen",
+      non_striker: "Arjun Rao",
+      bowler: "Dev Malhotra",
+    });
     expect(queryMock.mock.calls[1][0]).toMatch(/seq > \$2[\s\S]*ORDER BY seq ASC/i);
     expect(queryMock.mock.calls[1][1]).toEqual(["match-id", 10]);
   });
 
   it("uses zero as the default since value", async () => {
     queryMock
-      .mockResolvedValueOnce({ rows: [{ id: "match-id" }] })
+      .mockResolvedValueOnce({ rows: [{ id: "match-id", slug: "demo" }] })
       .mockResolvedValueOnce({ rows: [{ seq: 1, match_id: "match-id" }] });
 
     const response = await fetch(`${baseUrl}/api/matches/demo/balls`);
@@ -195,10 +212,11 @@ describe("match routes", () => {
 
     const response = await fetch(`${baseUrl}/api/matches`);
     const body = (await response.json()) as {
-      matches: Array<{ slug: string; scorecard: SimulationResult["scorecard"] }>;
+      matches: Array<{ id: string; slug: string; scorecard: SimulationResult["scorecard"] }>;
     };
 
     expect(response.status).toBe(200);
+    expect(body.matches[0].id).toBe("demo");
     expect(body.matches[0].scorecard).toEqual({
       runs: 5,
       wickets: 0,
@@ -206,6 +224,129 @@ describe("match routes", () => {
       overs: "0.1",
       runRate: 30,
     });
+  });
+
+  it("resolves the demo identifier for match detail reads", async () => {
+    queryMock
+      .mockResolvedValueOnce({
+        rows: [{
+          id: "match-id",
+          slug: "demo",
+          title: "Demo",
+          team_a: "Tigers",
+          team_b: "Falcons",
+          venue: "Arena",
+          status: "live",
+          current_innings: 1,
+          overs_limit: 20,
+          score: {},
+          created_at: new Date("2026-01-01T00:00:00.000Z"),
+          updated_at: new Date("2026-01-01T00:00:00.000Z"),
+        }],
+      })
+      .mockResolvedValueOnce({ rows: [] });
+
+    const response = await fetch(`${baseUrl}/api/matches/demo`);
+    const body = (await response.json()) as { match: { id: string } };
+
+    expect(response.status).toBe(200);
+    expect(body.match.id).toBe("demo");
+    expect(queryMock.mock.calls[0][0]).toMatch(/slug = \$1 OR id::text = \$1/);
+  });
+
+  it("returns demo ids and player names from delivery history", async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: "match-id", slug: "demo" }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: "ball-id",
+          seq: 1,
+          match_id: "match-id",
+          innings: 1,
+          over_number: 1,
+          ball_in_over: 1,
+          runs_off_bat: 1,
+          extras: 0,
+          is_legal: true,
+          wicket_type: null,
+          dismissed_player: null,
+          striker: "Arjun Rao",
+          non_striker: "Kabir Sen",
+          bowler: "Dev Malhotra",
+          commentary: "Worked for one.",
+          created_at: new Date("2026-01-01T00:00:00.000Z"),
+        }],
+      });
+
+    const response = await fetch(`${baseUrl}/api/matches/demo/deliveries`);
+    const body = (await response.json()) as {
+      deliveries: Array<{ match_id: string; striker: string; non_striker: string; bowler: string }>;
+    };
+
+    expect(response.status).toBe(200);
+    expect(body.deliveries[0]).toMatchObject({
+      match_id: "demo",
+      striker: "Arjun Rao",
+      non_striker: "Kabir Sen",
+      bowler: "Dev Malhotra",
+    });
+  });
+
+  it("accepts optional player names on admin delivery creation", async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: "match-id", slug: "demo", current_innings: 1 }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: "ball-id",
+          seq: 2,
+          match_id: "match-id",
+          innings: 1,
+          over_number: 1,
+          ball_in_over: 2,
+          runs_off_bat: 4,
+          extras: 0,
+          is_legal: true,
+          wicket_type: null,
+          dismissed_player: null,
+          striker: "Arjun Rao",
+          non_striker: "Kabir Sen",
+          bowler: "Dev Malhotra",
+          commentary: null,
+          created_at: new Date("2026-01-01T00:00:00.000Z"),
+        }],
+      });
+
+    const response = await fetch(`${baseUrl}/api/admin/matches/demo/deliveries`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        overNumber: 1,
+        ballInOver: 2,
+        runsOffBat: 4,
+        striker: "Arjun Rao",
+        nonStriker: "Kabir Sen",
+        bowler: "Dev Malhotra",
+      }),
+    });
+    const body = (await response.json()) as {
+      delivery: { match_id: string; striker: string; non_striker: string; bowler: string };
+    };
+
+    expect(response.status).toBe(201);
+    expect(body.delivery).toMatchObject({
+      match_id: "demo",
+      striker: "Arjun Rao",
+      non_striker: "Kabir Sen",
+      bowler: "Dev Malhotra",
+    });
+    expect(queryMock.mock.calls[1][1].slice(9, 12)).toEqual([
+      "Arjun Rao",
+      "Kabir Sen",
+      "Dev Malhotra",
+    ]);
   });
 
   it("keeps the existing admin match creation route", async () => {
