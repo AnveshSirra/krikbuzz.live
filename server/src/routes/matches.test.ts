@@ -527,6 +527,42 @@ describe("match routes", () => {
     });
   });
 
+  it("returns the leaderboard for a match UUID", async () => {
+    const matchId = "00000000-0000-4000-8000-000000000010";
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: matchId }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          user_id: "fan-id",
+          name: "Fan One",
+          points: 10,
+          predictions: 1,
+        }],
+      });
+
+    const response = await fetch(`${baseUrl}/api/matches/${matchId}/leaderboard`);
+
+    expect(response.status).toBe(200);
+    expect(queryMock.mock.calls[0][1]).toEqual([matchId]);
+    expect(await response.json()).toEqual({
+      leaderboard: [{
+        rank: 1,
+        userId: "fan-id",
+        name: "Fan One",
+        points: 10,
+        predictions: 1,
+      }],
+    });
+  });
+
+  it("returns 404 for an unknown leaderboard match", async () => {
+    queryMock.mockResolvedValueOnce({ rows: [] });
+
+    const response = await fetch(`${baseUrl}/api/matches/unknown/leaderboard`);
+
+    expect(response.status).toBe(404);
+  });
+
   it("returns 409 for a duplicate prediction", async () => {
     queryMock.mockResolvedValueOnce({ rows: [{ id: "match-id", slug: "demo" }] });
     connectMock.mockResolvedValue({
