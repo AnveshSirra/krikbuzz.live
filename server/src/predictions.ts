@@ -1,7 +1,8 @@
-import type { PoolClient } from "pg";
-import { pool } from "./db/pool.js";
+import type { Pool, PoolClient } from "pg";
 import { HttpError } from "./http/errors.js";
 import { withMatchSerialization } from "./realtime/matchSerialization.js";
+
+type PredictionDatabase = Pick<Pool, "query" | "connect">;
 
 export type PredictionBucket = "0-5" | "6-10" | "11+";
 
@@ -51,8 +52,15 @@ export function pointsForPredictedBucketAndRuns(
   return distance === 0 ? 10 : distance === 1 ? 3 : 0;
 }
 
-async function resolveMatch(matchIdentifier: string): Promise<{ id: string; slug: string } | undefined> {
-  const result = await pool.query<{ id: string; slug: string }>(
+async function getDefaultPool(): Promise<PredictionDatabase> {
+  return (await import("./db/pool.js")).pool;
+}
+
+async function resolveMatch(
+  database: PredictionDatabase,
+  matchIdentifier: string,
+): Promise<{ id: string; slug: string } | undefined> {
+  const result = await database.query<{ id: string; slug: string }>(
     `SELECT id, slug
      FROM matches
      WHERE id::text = $1 OR slug = $1
@@ -69,12 +77,14 @@ export async function submitPrediction(
   innings: number,
   over: number,
   bucket: PredictionBucket,
+  database?: PredictionDatabase,
 ): Promise<void> {
-  const match = await resolveMatch(matchIdentifier);
+  const db = database ?? await getDefaultPool();
+  const match = await resolveMatch(db, matchIdentifier);
   if (!match) throw new HttpError(404, "Match not found.");
 
   await withMatchSerialization(match.id, async () => {
-    const client = await pool.connect();
+    const client = await db.connect();
     let committed = false;
     try {
       await client.query("BEGIN");
@@ -215,8 +225,12 @@ export async function voidUnstartedPredictions(
   return (result?.rowCount ?? 0) > 0;
 }
 
-export async function loadLeaderboard(matchId: string): Promise<LeaderboardEntry[]> {
-  const result = await pool.query<{
+export async function loadLeaderboard(
+  matchId: string,
+  database?: PredictionDatabase,
+): Promise<LeaderboardEntry[]> {
+  const db = database ?? await getDefaultPool();
+  const result = await db.query<{
     user_id: string;
     name: string;
     points: number;
