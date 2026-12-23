@@ -38,3 +38,19 @@ export function requireRole(role: UserRole) {
     next();
   };
 }
+
+export function requireAnyRole(...roles: UserRole[]) {
+  return (request: Request, response: Response, next: NextFunction): void => {
+    if (!request.authUser) {
+      response.status(401).json({ error: "Authentication required." });
+      return;
+    }
+
+    if (!roles.includes(request.authUser.role)) {
+      response.status(403).json({ error: "Forbidden." });
+      return;
+    }
+
+    next();
+  };
+}

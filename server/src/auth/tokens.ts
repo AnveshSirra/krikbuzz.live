@@ -1,7 +1,7 @@
 import jwt, { type JwtPayload } from "jsonwebtoken";
 import { getJwtSecret } from "../config/env.js";
 
-export type UserRole = "fan" | "admin";
+export type UserRole = "fan" | "admin" | "moderator";
 
 export interface AuthenticatedUser {
   id: string;
@@ -45,7 +45,7 @@ export function verifyAccessToken(token: string): AuthenticatedUser {
     typeof payload !== "object" ||
     typeof payload.sub !== "string" ||
     typeof payload.email !== "string" ||
-    (payload.role !== "fan" && payload.role !== "admin")
+    (payload.role !== "fan" && payload.role !== "admin" && payload.role !== "moderator")
   ) {
     throw new InvalidTokenError();
   }

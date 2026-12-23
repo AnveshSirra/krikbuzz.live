@@ -10,6 +10,7 @@ vi.mock("../db/pool.js", () => ({
 }));
 
 import { publishCommittedBall, type PersistedBall } from "./ballPublisher.js";
+import { publishChatDeleted, publishChatMessage } from "./chatPublisher.js";
 import { attachWebSocketHub, type WebSocketHub } from "./webSocketHub.js";
 import type { Scorecard } from "../scorecard.js";
 
@@ -145,6 +146,28 @@ afterEach(async () => {
 });
 
 describe("WebSocket live ball feed", () => {
+  it("broadcasts chat messages and deletions to clients in the match room", async () => {
+    const client = await openSocket("demo");
+    const message = {
+      id: "00000000-0000-4000-8000-000000000020",
+      matchId: "demo",
+      userId: "00000000-0000-4000-8000-000000000030",
+      userName: "A Fan",
+      body: "Four!",
+      createdAt: "2026-10-01T10:00:00.000Z",
+    };
+
+    publishChatMessage(matchA, message);
+    publishChatDeleted(matchA, "demo", message.id);
+    await waitForMessages(client, 2);
+
+    expect(client.messages).toEqual([
+      { type: "chat:message", message },
+      { type: "chat:deleted", matchId: "demo", messageId: message.id },
+    ]);
+    client.socket.close();
+  });
+
   it("replays ordered balls and then sends later live balls with the ball event shape", async () => {
     poolQueryMock.mockImplementation(async (sql: string) => {
       if (/WITH target_match AS/i.test(sql)) {

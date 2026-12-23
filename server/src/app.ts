@@ -3,10 +3,15 @@ import express, {
   type Express,
 } from "express";
 import authRouter from "./routes/auth.js";
+import { ChatRateLimiter } from "./chat/rateLimiter.js";
+import { createChatRouter } from "./routes/chat.js";
 import { createMatchesRouter, type MatchSimulation } from "./routes/matches.js";
 import { getErrorCode, getSafeErrorMessage, HttpError } from "./http/errors.js";
 
-export function createApp(options: { simulateBall?: MatchSimulation } = {}): Express {
+export function createApp(options: {
+  simulateBall?: MatchSimulation;
+  chatRateLimiter?: ChatRateLimiter;
+} = {}): Express {
   const app = express();
 
   app.disable("x-powered-by");
@@ -17,6 +22,7 @@ export function createApp(options: { simulateBall?: MatchSimulation } = {}): Exp
   });
 
   app.use("/api", authRouter);
+  app.use("/api", createChatRouter(options.chatRateLimiter));
   app.use("/api", createMatchesRouter(options.simulateBall));
   app.use((_request, response) => {
     response.status(404).json({ error: "Not found." });

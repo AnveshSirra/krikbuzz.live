@@ -107,3 +107,38 @@ An over is scored after 6 legal balls or when the innings ends in that over. The
 - Bucket distance 2: 0 points
 
 Predictions in overs that never start are voided with 0 points. Scoring is committed inside the same database transaction as the ball and is sent to match WebSocket clients as `{ "type": "leaderboard", "leaderboard": [...] }` without changing ball sequence or replay messages.
+
+## M5: Live chat, rate limits, and moderation
+
+Run `npm --prefix server run db:schema` after deploying M5; this idempotently creates `chat_messages`, adds the match/history index, adds `users.muted_until`, and allows the `moderator` role. Existing fan and admin accounts remain unchanged. Signup continues to create fans; assign the moderator role through your trusted database/admin provisioning process, not public signup.
+
+`GET /api/matches/:matchId/chat` is public. It returns `{ "messages": [...] }` in chronological order and excludes soft-deleted messages. `limit` defaults to 50 and accepts 1–100; `before` accepts an ISO timestamp or a message UUID:
+
+```text
+GET /api/matches/demo/chat?limit=50
+GET /api/matches/demo/chat?limit=50&before=2026-10-01T10:00:00.000Z
+```
+
+Each message has `id`, `matchId`, `userId`, `userName`, `body`, and ISO `createdAt` fields. Match slugs such as `demo` and match UUIDs are accepted.
+
+- `POST /api/matches/:matchId/chat` requires `Authorization: Bearer <JWT>` and JSON `{ "body": "Great shot!" }`. The trimmed message must contain 1–300 characters. Success is `201` with `{ "message": { ... } }`.
+- A user with an active mute receives `403` with `remainingSeconds` and `mutedUntil`.
+- Each user may post at most 5 messages per match in a rolling 10-second window. A burst beyond that returns `429`, a `Retry-After` header, and `{ "error": "Too many messages. Please slow down." }`.
+- Profanity and slurs are matched case-insensitively as whole words; repeated-character spam, multiple links, IP-address links, and common link shorteners are blocked with `400`. Defaults block common profanity. Set server-only `CHAT_BANNED_WORDS` to a comma-separated word list to configure the profanity terms. Word matching uses Unicode-aware boundaries, so matching a word fragment inside another word is avoided.
+- `DELETE /api/matches/:matchId/chat/:messageId` requires a Bearer token and is available to the message owner, admins, and moderators. It soft-deletes the message.
+- `POST /api/admin/users/:userId/mute` is admin/moderator-only and accepts `{ "durationMinutes": 1 }` through `{ "durationMinutes": 1440 }`; use `0` to unmute. The response includes `userId` and `mutedUntil`.
+
+Chat shares the existing unauthenticated `/ws?matchId=demo` match room. Live messages use `{ "type": "chat:message", "message": { ... } }`; deletions use `{ "type": "chat:deleted", "matchId": "demo", "messageId": "..." }`. These events are transient notifications; chat history remains in PostgreSQL and can be fetched after reconnecting. For HTTPS deployments connect over `wss://` and use the deployed API/WebSocket origin.
+
+### Thunder Client walkthrough
+
+Use an API request environment variable such as `{{baseUrl}}` (`http://localhost:3001` locally) and set `{{fanToken}}` / `{{adminToken}}` to JWTs returned by `/api/auth/login`. Set `{{messageId}}` from the successful POST response.
+
+1. **Check history:** send `GET {{baseUrl}}/api/matches/demo/chat`. Expect `200` and a `messages` array (possibly empty).
+2. **Post a message:** send `POST {{baseUrl}}/api/matches/demo/chat`, add `Authorization: Bearer {{fanToken}}` and `Content-Type: application/json`, and use `{ "body": "Great shot!" }`. Expect `201`; save `message.id` as `{{messageId}}`.
+3. **Check moderation:** repeat the POST with a blocked term (for example `shit`) in the body. Expect `400` with a moderation reason; no message is created.
+4. **Check burst limiting:** send five valid POST requests within 10 seconds, then send a sixth for the same user and match. The sixth should return `429` and include `Retry-After`. Wait for that interval before continuing to post as this user.
+5. **Delete the message:** send `DELETE {{baseUrl}}/api/matches/demo/chat/{{messageId}}` with `Authorization: Bearer {{fanToken}}`. Expect `200`; the message disappears from subsequent history reads.
+6. **Mute and unmute:** send `POST {{baseUrl}}/api/admin/users/{{fanUserId}}/mute` with `Authorization: Bearer {{adminToken}}`, JSON content type, and `{ "durationMinutes": 1 }`. A post using `{{fanToken}}` should return `403` with the remaining duration. Repeat the admin request with `{ "durationMinutes": 0 }`; subsequent fan messages can be submitted again.
+
+Connect a WebSocket client to `{{baseUrl}}/ws?matchId=demo` (use `ws://` locally, `wss://` in production) while posting/deleting messages to observe the two chat event types live.

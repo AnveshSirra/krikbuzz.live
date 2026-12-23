@@ -7,9 +7,15 @@ const statements = [
     name TEXT NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 120),
     email TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('fan', 'admin')),
+    role TEXT NOT NULL CHECK (role IN ('fan', 'admin', 'moderator')),
+    muted_until TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
+  `ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS muted_until TIMESTAMPTZ`,
+  `ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check`,
+  `ALTER TABLE users
+    ADD CONSTRAINT users_role_check CHECK (role IN ('fan', 'admin', 'moderator'))`,
   `CREATE INDEX IF NOT EXISTS users_role_idx ON users (role)`,
   `CREATE TABLE IF NOT EXISTS matches (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -28,6 +34,21 @@ const statements = [
   )`,
   `CREATE INDEX IF NOT EXISTS matches_status_created_at_idx
     ON matches (status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS chat_messages (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    match_id UUID NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    body TEXT NOT NULL CHECK (
+      char_length(regexp_replace(body, '^[[:space:]]+|[[:space:]]+$', '', 'g'))
+        BETWEEN 1 AND 300
+    ),
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+    deleted_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    deleted_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS chat_messages_match_created_at_idx
+    ON chat_messages (match_id, created_at DESC)`,
   `ALTER TABLE matches
     ADD COLUMN IF NOT EXISTS current_innings INTEGER NOT NULL DEFAULT 1
       CHECK (current_innings >= 1)`,
