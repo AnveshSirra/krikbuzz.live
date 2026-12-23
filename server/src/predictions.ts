@@ -89,39 +89,33 @@ export async function submitPrediction(
       if (!state) throw new HttpError(404, "Match not found.");
 
       let targetInnings = state.current_innings;
-      if (state.status === "completed" || state.status === "abandoned") {
-        if (state.slug !== "demo") throw new HttpError(409, "The innings has ended.");
-        targetInnings = state.current_innings + 1;
-      }
-
-      const inningsResult = await client.query<DeliveryState & { innings: number }>(
+      const currentInningsResult = await client.query<DeliveryState>(
         `SELECT innings, over_number, ball_in_over, runs_off_bat, extras, is_legal, wicket_type
          FROM deliveries
          WHERE match_id = $1 AND innings = $2
          ORDER BY seq`,
-        [match.id, targetInnings],
+        [match.id, state.current_innings],
       );
-      const targetHistory = inningsResult.rows;
+      const startedOvers = currentInningsResult.rows.map((delivery) => delivery.over_number);
+      const highestStartedOver = startedOvers.length > 0 ? Math.max(...startedOvers) : 0;
+      const inningsEnded = state.status === "completed" || state.status === "abandoned";
+      const lastOverStarted = highestStartedOver >= state.overs_limit;
 
-      let targetOver = 1;
-      if (targetHistory.length > 0) {
-        const last = targetHistory[targetHistory.length - 1]!;
-        const legalInLastOver = targetHistory.filter((delivery) =>
-          delivery.over_number === last.over_number && delivery.is_legal
-        ).length;
-        targetOver = legalInLastOver >= 6 ? last.over_number + 1 : last.over_number;
+      if (inningsEnded || lastOverStarted) {
+        if (state.slug !== "demo") throw new HttpError(409, "The innings has ended.");
+        targetInnings = state.current_innings + 1;
       }
+
+      const targetOver = targetInnings === state.current_innings
+        ? highestStartedOver + 1
+        : 1;
 
       if (innings !== targetInnings || over !== targetOver) {
         throw new HttpError(409, "Wrong over.");
       }
 
-      if (targetOver > state.overs_limit && state.status !== "completed") {
+      if (targetOver > state.overs_limit) {
         throw new HttpError(409, "Wrong over.");
-      }
-
-      if (targetHistory.some((delivery) => delivery.over_number === targetOver)) {
-        throw new HttpError(409, "The over is locked.");
       }
 
       await client.query(

@@ -94,6 +94,34 @@ afterAll(async () => {
 });
 
 describe("match routes", () => {
+  it("registers M4 routes at startup and keeps them stable after repeated ball reads", async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: "match-id" }] })
+      .mockResolvedValueOnce({ rows: [] });
+    const leaderboardBeforeBalls = await fetch(`${baseUrl}/api/matches/demo/leaderboard`);
+    expect(leaderboardBeforeBalls.status).toBe(200);
+    expect(await leaderboardBeforeBalls.json()).toEqual({ leaderboard: [] });
+
+    const predictionBeforeBalls = await fetch(`${baseUrl}/api/matches/demo/predictions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ innings: 1, over: 1, bucket: "0-5" }),
+    });
+    expect(predictionBeforeBalls.status).toBe(401);
+
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: "match-id", slug: "demo" }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ id: "match-id", slug: "demo" }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ id: "match-id" }] })
+      .mockResolvedValueOnce({ rows: [] });
+    expect((await fetch(`${baseUrl}/api/matches/demo/balls?since=0`)).status).toBe(200);
+    expect((await fetch(`${baseUrl}/api/matches/demo/balls?since=0`)).status).toBe(200);
+    const leaderboardAfterBalls = await fetch(`${baseUrl}/api/matches/demo/leaderboard`);
+    expect(leaderboardAfterBalls.status).toBe(200);
+  });
+
   it("requires a bearer token for simulation and forbids fans", async () => {
     const missing = await fetch(`${baseUrl}/api/matches/demo/simulate`, { method: "POST" });
     expect(missing.status).toBe(401);
