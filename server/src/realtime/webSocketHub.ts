@@ -5,7 +5,9 @@ import { parseSince } from "../http/sequence.js";
 import { loadMatchReplay } from "./replay.js";
 import {
   subscribeToCommittedBalls,
+  subscribeToLeaderboardUpdates,
   type CommittedBall,
+  type LeaderboardUpdate,
 } from "./ballPublisher.js";
 
 interface BufferedBall {
@@ -49,6 +51,7 @@ export class WebSocketHub {
   private readonly clientsByMatch = new Map<string, Set<ClientState>>();
   private readonly clientsBySocket = new WeakMap<WebSocket, ClientState>();
   private readonly unsubscribe: () => void;
+  private readonly unsubscribeLeaderboard: () => void;
   private readonly heartbeat: NodeJS.Timeout;
   private readonly drainTimeoutMs: number;
   private server: Server | undefined;
@@ -92,6 +95,9 @@ export class WebSocketHub {
     this.drainTimeoutMs = options.drainTimeoutMs ?? defaultDrainTimeoutMs;
     this.server.on("upgrade", this.handleUpgrade);
     this.unsubscribe = subscribeToCommittedBalls((ball) => this.broadcast(ball));
+    this.unsubscribeLeaderboard = subscribeToLeaderboardUpdates(
+      (matchId, publicMatchId, update) => this.broadcastLeaderboard(matchId, publicMatchId, update),
+    );
     this.heartbeat = setInterval(() => this.pingClients(), heartbeatIntervalMs);
     this.heartbeat.unref();
   }
@@ -103,6 +109,7 @@ export class WebSocketHub {
     this.closing = true;
     clearInterval(this.heartbeat);
     this.unsubscribe();
+    this.unsubscribeLeaderboard();
     this.server?.off("upgrade", this.handleUpgrade);
     this.server = undefined;
 
@@ -243,6 +250,26 @@ export class WebSocketHub {
     clients?.delete(state);
     if (clients?.size === 0) {
       this.clientsByMatch.delete(state.channelKey);
+    }
+  }
+
+  private broadcastLeaderboard(
+    matchId: string,
+    publicMatchId: string,
+    update: LeaderboardUpdate,
+  ): void {
+    const frame = JSON.stringify(update);
+    for (const key of new Set([matchId.toLowerCase(), publicMatchId])) {
+      for (const client of this.clientsByMatch.get(key) ?? []) {
+        if (client.socket.readyState === WebSocket.OPEN) {
+          client.socket.send(frame, (error) => {
+            if (error) {
+              logWebSocketError("Leaderboard WebSocket send failed.", error);
+              this.disconnectSlowClient(client);
+            }
+          });
+        }
+      }
     }
   }
 

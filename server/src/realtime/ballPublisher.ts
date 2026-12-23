@@ -46,6 +46,12 @@ export interface CommittedBall {
 
 type BallListener = (ball: CommittedBall) => void;
 const listeners = new Set<BallListener>();
+export interface LeaderboardUpdate {
+  type: "leaderboard";
+  leaderboard: unknown[];
+}
+type LeaderboardListener = (matchId: string, publicMatchId: string, update: LeaderboardUpdate) => void;
+const leaderboardListeners = new Set<LeaderboardListener>();
 
 export function serializeBallEvent(ball: PersistedBall, scorecard: Scorecard): BallEvent {
   const createdAt = ball.created_at instanceof Date
@@ -99,4 +105,27 @@ export function publishCommittedBall(
 export function subscribeToCommittedBalls(listener: BallListener): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+export function publishLeaderboardUpdate(
+  matchId: string,
+  publicMatchId: string,
+  leaderboard: unknown[],
+): void {
+  const update: LeaderboardUpdate = { type: "leaderboard", leaderboard };
+  for (const listener of leaderboardListeners) {
+    try {
+      listener(matchId, publicMatchId, update);
+    } catch (error) {
+      console.error("Failed to publish a leaderboard update.", {
+        code: getErrorCode(error) ?? "unknown",
+        message: getSafeErrorMessage(error),
+      });
+    }
+  }
+}
+
+export function subscribeToLeaderboardUpdates(listener: LeaderboardListener): () => void {
+  leaderboardListeners.add(listener);
+  return () => leaderboardListeners.delete(listener);
 }

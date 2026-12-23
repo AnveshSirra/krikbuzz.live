@@ -6,6 +6,11 @@ import { HttpError } from "../http/errors.js";
 import { parseSince } from "../http/sequence.js";
 import { computeScorecard, type Delivery, type Scorecard } from "../scorecard.js";
 import { simulateMatchBall, type SimulationResult } from "../simulator/simulateBall.js";
+import {
+  isPredictionBucket,
+  loadLeaderboard,
+  submitPrediction,
+} from "../predictions.js";
 
 interface MatchRow {
   id: string;
@@ -283,6 +288,48 @@ export function createMatchesRouter(
       balls: result.rows
         .sort((left, right) => left.seq - right.seq)
         .map((delivery) => publicDelivery(delivery, match.slug)),
+    });
+
+    router.post(
+      "/matches/:id/predictions",
+      authenticate,
+      async (request, response) => {
+        const matchIdentifier = getPathParam(request.params.id, "id");
+        const body = getRequestBody(request.body);
+        const innings = getInteger(body, "innings", 1, 2_147_483_647);
+        const over = getInteger(body, "over", 1, 32_767);
+
+        if (!isPredictionBucket(body.bucket)) {
+          throw new HttpError(400, "bucket must be 0-5, 6-10 or 11+.");
+        }
+
+        await submitPrediction(
+          matchIdentifier,
+          request.authUser!.id,
+          innings,
+          over,
+          body.bucket,
+        );
+        response.status(201).json({ prediction: { innings, over, bucket: body.bucket } });
+      },
+    );
+
+    router.get("/matches/:id/leaderboard", async (request, response) => {
+      const matchIdentifier = getPathParam(request.params.id, "id");
+      const matchResult = await pool.query<{ id: string }>(
+        `SELECT id
+         FROM matches
+         WHERE id::text = $1 OR slug = $1
+         ORDER BY (id::text = $1) DESC
+         LIMIT 1`,
+        [matchIdentifier],
+      );
+      const match = matchResult.rows[0];
+      if (!match) throw new HttpError(404, "Match not found.");
+
+      response.status(200).json({
+        leaderboard: await loadLeaderboard(match.id),
+      });
     });
   });
 

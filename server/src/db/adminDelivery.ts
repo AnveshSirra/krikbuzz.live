@@ -3,11 +3,15 @@ import { HttpError } from "../http/errors.js";
 import { computeScorecard, type Delivery } from "../scorecard.js";
 import { publishCommittedBall, type PersistedBall } from "../realtime/ballPublisher.js";
 import { withMatchSerialization } from "../realtime/matchSerialization.js";
+import { publishLeaderboardUpdate } from "../realtime/ballPublisher.js";
+import { loadLeaderboard, scorePredictionsAfterDelivery } from "../predictions.js";
 
 interface MatchIdentity {
   id: string;
   slug: string;
+  status: string;
   current_innings: number;
+  overs_limit: number;
   score: Record<string, unknown>;
 }
 
@@ -53,7 +57,7 @@ export async function insertAdminDelivery(
     try {
       await client.query("BEGIN");
       const matchResult = await client.query<MatchIdentity>(
-        `SELECT id, slug, current_innings, score
+        `SELECT id, slug, status, current_innings, overs_limit, score
          FROM matches
          WHERE id = $1
          FOR UPDATE`,
@@ -113,11 +117,20 @@ export async function insertAdminDelivery(
         innings: match.current_innings,
         ...scorecard,
       };
+      const isInningsComplete =
+        scorecard.legalBalls >= match.overs_limit * 6 || scorecard.wickets >= 10;
       await client.query(
         `UPDATE matches
-         SET score = $2::jsonb, updated_at = now()
+         SET status = $3, score = $2::jsonb, updated_at = now()
          WHERE id = $1`,
-        [match.id, JSON.stringify(score)],
+        [match.id, JSON.stringify(score), isInningsComplete ? "completed" : "live"],
+      );
+      const leaderboardChanged = await scorePredictionsAfterDelivery(
+        client,
+        match.id,
+        match.current_innings,
+        delivery.over_number,
+        isInningsComplete,
       );
       await client.query("COMMIT");
       committed = true;
@@ -127,6 +140,9 @@ export async function insertAdminDelivery(
         match_id: match.slug === "demo" ? "demo" : match.id,
       };
       publishCommittedBall(match.id, publicDelivery, scorecard);
+      if (leaderboardChanged) {
+        publishLeaderboardUpdate(match.id, publicDelivery.match_id, await loadLeaderboard(match.id));
+      }
       return publicDelivery;
     } catch (error) {
       if (!committed) {

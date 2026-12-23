@@ -79,3 +79,31 @@ npm --prefix server run test:load -- http://localhost:3001
 ```
 
 The check verifies that all clients receive the same ball payloads and reports the first-to-last client receipt spread and the maximum time from `created_at` to receipt.
+
+## M4: Predictions and leaderboard
+
+- `POST /api/matches/:id/predictions` requires a Bearer token and accepts:
+
+```json
+{ "innings": 1, "over": 1, "bucket": "0-5" }
+```
+
+Buckets are `0-5`, `6-10`, and `11+`. Fans and admins may submit one prediction for the next unstarted over. The over locks on its first delivery, including a wide or no-ball. For a completed demo innings, the next accepted over is over 1 of the next innings.
+
+- `GET /api/matches/:id/leaderboard` is public and returns:
+
+```json
+{
+  "leaderboard": [
+    { "rank": 1, "userId": "uuid", "name": "Fan Name", "points": 10, "predictions": 1 }
+  ]
+}
+```
+
+An over is scored after 6 legal balls or when the innings ends in that over. The score includes runs off the bat and extras:
+
+- Exact bucket: 10 points
+- Adjacent bucket: 3 points
+- Bucket distance 2: 0 points
+
+Predictions in overs that never start are voided with 0 points. Scoring is committed inside the same database transaction as the ball and is sent to match WebSocket clients as `{ "type": "leaderboard", "leaderboard": [...] }` without changing ball sequence or replay messages.

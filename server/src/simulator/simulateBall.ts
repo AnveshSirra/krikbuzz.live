@@ -3,7 +3,12 @@ import { pool } from "../db/pool.js";
 import { HttpError } from "../http/errors.js";
 import { computeScorecard, type Scorecard } from "../scorecard.js";
 import { publishCommittedBall } from "../realtime/ballPublisher.js";
+import { publishLeaderboardUpdate } from "../realtime/ballPublisher.js";
 import { withMatchSerialization } from "../realtime/matchSerialization.js";
+import {
+  loadLeaderboard,
+  scorePredictionsAfterDelivery,
+} from "../predictions.js";
 import {
   getNextDeliveryPlayers,
   type DeliveryPlayerHistory,
@@ -148,6 +153,7 @@ async function simulateMatchBallById(
 
     let innings = match.current_innings;
     let startingNewInnings = false;
+    let leaderboardChanged = false;
 
     if (match.status === "completed" || match.status === "abandoned") {
       if (match.slug !== "demo") {
@@ -236,6 +242,13 @@ async function simulateMatchBallById(
        WHERE id = $1`,
       [match.id, innings, isInningsComplete ? "completed" : "live", JSON.stringify(score)],
     );
+    leaderboardChanged = await scorePredictionsAfterDelivery(
+      client,
+      match.id,
+      innings,
+      ball.over_number,
+      isInningsComplete,
+    ) || leaderboardChanged;
     await client.query("COMMIT");
     committed = true;
 
@@ -244,6 +257,9 @@ async function simulateMatchBallById(
       match_id: match.slug === "demo" ? "demo" : match.id,
     };
     publishCommittedBall(match.id, publicBall, scorecard);
+    if (leaderboardChanged) {
+      publishLeaderboardUpdate(match.id, publicBall.match_id, await loadLeaderboard(match.id));
+    }
 
     return {
       ball: publicBall,

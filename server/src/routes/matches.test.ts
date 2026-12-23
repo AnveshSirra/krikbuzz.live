@@ -424,4 +424,132 @@ describe("match routes", () => {
     expect(response.status).toBe(201);
     expect(queryMock).toHaveBeenCalledOnce();
   });
+
+  it("requires a bearer token for predictions", async () => {
+    const response = await fetch(`${baseUrl}/api/matches/demo/predictions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ innings: 1, over: 1, bucket: "0-5" }),
+    });
+
+    expect(response.status).toBe(401);
+  });
+
+  it("submits one prediction for the next unstarted over", async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ id: "match-id", slug: "demo" }] });
+    connectMock.mockResolvedValue({
+      query: clientQueryMock,
+      release: releaseMock,
+    });
+    clientQueryMock
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [{ id: "match-id", slug: "demo", status: "live", current_innings: 1, overs_limit: 20 }],
+      })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] });
+
+    const response = await fetch(`${baseUrl}/api/matches/demo/predictions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${fanToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ innings: 1, over: 1, bucket: "6-10" }),
+    });
+
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({
+      prediction: { innings: 1, over: 1, bucket: "6-10" },
+    });
+    expect(clientQueryMock.mock.calls[3][0]).toMatch(/INSERT INTO predictions/i);
+  });
+
+  it("rejects bad buckets and wrong or locked overs", async () => {
+    const bad = await fetch(`${baseUrl}/api/matches/demo/predictions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${fanToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ innings: 1, over: 1, bucket: "bad" }),
+    });
+    expect(bad.status).toBe(400);
+
+    queryMock.mockResolvedValueOnce({ rows: [{ id: "match-id", slug: "demo" }] });
+    connectMock.mockResolvedValue({
+      query: clientQueryMock,
+      release: releaseMock,
+    });
+    clientQueryMock
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [{ id: "match-id", slug: "demo", status: "live", current_innings: 1, overs_limit: 20 }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ innings: 1, over_number: 1, ball_in_over: 1, is_legal: false }],
+      });
+
+    const locked = await fetch(`${baseUrl}/api/matches/demo/predictions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${fanToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ innings: 1, over: 1, bucket: "0-5" }),
+    });
+    expect(locked.status).toBe(409);
+  });
+
+  it("returns a public leaderboard without emails or hashes", async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: "match-id" }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          user_id: "fan-id",
+          name: "Fan One",
+          points: 13,
+          predictions: 2,
+        }],
+      });
+
+    const response = await fetch(`${baseUrl}/api/matches/demo/leaderboard`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      leaderboard: [{
+        rank: 1,
+        userId: "fan-id",
+        name: "Fan One",
+        points: 13,
+        predictions: 2,
+      }],
+    });
+  });
+
+  it("returns 409 for a duplicate prediction", async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ id: "match-id", slug: "demo" }] });
+    connectMock.mockResolvedValue({
+      query: clientQueryMock,
+      release: releaseMock,
+    });
+    clientQueryMock
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [{ id: "match-id", slug: "demo", status: "live", current_innings: 1, overs_limit: 20 }],
+      })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockRejectedValueOnce(Object.assign(new Error("duplicate"), { code: "23505" }));
+
+    const response = await fetch(`${baseUrl}/api/matches/demo/predictions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${fanToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ innings: 1, over: 1, bucket: "0-5" }),
+    });
+
+    expect(response.status).toBe(409);
+  });
 });

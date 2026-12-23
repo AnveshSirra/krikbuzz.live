@@ -71,6 +71,22 @@ const statements = [
     ON deliveries (match_id, innings, seq)`,
   `CREATE INDEX IF NOT EXISTS deliveries_match_position_idx
     ON deliveries (match_id, over_number, ball_in_over)`,
+  `CREATE TABLE IF NOT EXISTS predictions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    match_id UUID NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    innings INTEGER NOT NULL CHECK (innings >= 1),
+    over INTEGER NOT NULL CHECK (over >= 1),
+    bucket TEXT NOT NULL CHECK (bucket IN ('0-5', '6-10', '11+')),
+    points_awarded INTEGER,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  `ALTER TABLE predictions
+    ADD COLUMN IF NOT EXISTS points_awarded INTEGER`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS predictions_match_user_innings_over_unique_idx
+    ON predictions (match_id, user_id, innings, over)`,
+  `CREATE INDEX IF NOT EXISTS predictions_match_innings_over_idx
+    ON predictions (match_id, innings, over)`,
 ];
 
 async function main(): Promise<void> {
