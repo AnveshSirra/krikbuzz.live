@@ -46,6 +46,18 @@ export function getJwtSecret(): string {
   return value;
 }
 
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+
+export function getGeminiApiKey(): string | undefined {
+  const value = process.env.GEMINI_API_KEY?.trim();
+  return value ? value : undefined;
+}
+
+export function getGeminiModel(): string {
+  const value = process.env.GEMINI_MODEL?.trim();
+  return value ? value : DEFAULT_GEMINI_MODEL;
+}
+
 export function assertRuntimeConfig(): void {
   getDatabaseUrl();
   getJwtSecret();

@@ -2,7 +2,10 @@ import { Router } from "express";
 import { authenticate, requireAnyRole } from "../auth/middleware.js";
 import { pool } from "../db/pool.js";
 import { HttpError } from "../http/errors.js";
-import { getModerationReason } from "../chat/moderation.js";
+import {
+  moderateChatMessage,
+  type ChatModerator,
+} from "../chat/moderation.js";
 import { ChatRateLimiter } from "../chat/rateLimiter.js";
 import {
   publishChatDeleted,
@@ -52,16 +55,17 @@ function getRequestBody(value: unknown): Record<string, unknown> {
   return value;
 }
 
-function getChatBody(value: unknown): string {
+function getChatText(payload: Record<string, unknown>): string {
+  const value = payload.text !== undefined ? payload.text : payload.body;
   if (typeof value !== "string") {
-    throw new HttpError(400, "body must be a non-empty string of at most 300 characters.");
+    throw new HttpError(400, "text must be a non-empty string of at most 300 characters.");
   }
-  const body = value.trim();
-  const length = Array.from(body).length;
+  const text = value.trim();
+  const length = Array.from(text).length;
   if (length < 1 || length > 300) {
-    throw new HttpError(400, "body must be a non-empty string of at most 300 characters.");
+    throw new HttpError(400, "text must be a non-empty string of at most 300 characters.");
   }
-  return body;
+  return text;
 }
 
 function getLimit(value: unknown): number {
@@ -131,7 +135,10 @@ function isModerator(role: string): boolean {
   return role === "admin" || role === "moderator";
 }
 
-export function createChatRouter(rateLimiter = new ChatRateLimiter()): Router {
+export function createChatRouter(
+  rateLimiter = new ChatRateLimiter(),
+  moderateMessage: ChatModerator = moderateChatMessage,
+): Router {
   const router = Router();
 
   router.get("/matches/:matchId/chat", async (request, response) => {
@@ -171,7 +178,7 @@ export function createChatRouter(rateLimiter = new ChatRateLimiter()): Router {
 
   router.post("/matches/:matchId/chat", authenticate, async (request, response) => {
     const identifier = getPathParam(request.params.matchId, "matchId");
-    const body = getChatBody(getRequestBody(request.body).body);
+    const body = getChatText(getRequestBody(request.body));
     const match = await findMatch(identifier);
     const userResult = await pool.query<UserModerationRow>(
       "SELECT id, name, muted_until FROM users WHERE id = $1",
@@ -196,16 +203,16 @@ export function createChatRouter(rateLimiter = new ChatRateLimiter()): Router {
       }
     }
 
-    const moderationReason = getModerationReason(body);
-    if (moderationReason) {
-      throw new HttpError(400, moderationReason);
-    }
-
     const rateLimit = rateLimiter.consume(user.id, match.id);
     if (!rateLimit.allowed) {
       response.set("Retry-After", String(Math.max(1, Math.ceil(rateLimit.retryAfterMs / 1_000))));
       response.status(429).json({ error: "Too many messages. Please slow down." });
       return;
+    }
+
+    const moderation = await moderateMessage(body);
+    if (moderation.reason) {
+      throw new HttpError(422, moderation.reason);
     }
 
     const result = await pool.query<Omit<ChatRow, "user_name">>(

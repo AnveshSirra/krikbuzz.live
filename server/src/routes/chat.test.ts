@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { issueAccessToken, type AuthenticatedUser } from "../auth/tokens.js";
+import { moderateChatMessage } from "../chat/moderation.js";
 import { ChatRateLimiter } from "../chat/rateLimiter.js";
 
 const { queryMock } = vi.hoisted(() => ({
@@ -17,7 +18,17 @@ import { createApp } from "../app.js";
 import { subscribeToChatEvents } from "../realtime/chatPublisher.js";
 
 const previousJwtSecret = process.env.JWT_SECRET;
+const previousGeminiApiKey = process.env.GEMINI_API_KEY;
+const previousGeminiModel = process.env.GEMINI_MODEL;
 process.env.JWT_SECRET = randomBytes(32).toString("hex");
+
+function restoreEnv(name: string, value: string | undefined): void {
+  if (value === undefined) {
+    delete process.env[name];
+  } else {
+    process.env[name] = value;
+  }
+}
 
 const fan: AuthenticatedUser = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -42,6 +53,7 @@ const moderator: AuthenticatedUser = {
 const match = { id: "00000000-0000-4000-8000-000000000010", slug: "demo" };
 const messageId = "00000000-0000-4000-8000-000000000020";
 const rateLimiter = new ChatRateLimiter();
+const geminiFetchMock = vi.fn<typeof fetch>();
 const tokens = new Map(
   [fan, otherFan, admin, moderator].map((user) => [user.id, issueAccessToken(user)]),
 );
@@ -50,26 +62,40 @@ let server: Server;
 let baseUrl: string;
 
 beforeAll(async () => {
-  server = createApp({ chatRateLimiter: rateLimiter }).listen(0);
+  server = createApp({
+    chatRateLimiter: rateLimiter,
+    moderateChatMessage: (message) => moderateChatMessage(message, {
+      fetchImpl: geminiFetchMock,
+      timeoutMs: 25,
+    }),
+  }).listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 
+beforeEach(() => {
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_MODEL;
+  delete process.env.CHAT_BANNED_WORDS;
+});
+
 afterEach(() => {
   queryMock.mockReset();
+  geminiFetchMock.mockReset();
   rateLimiter.reset();
+  vi.restoreAllMocks();
   delete process.env.CHAT_BANNED_WORDS;
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_MODEL;
 });
 
 afterAll(async () => {
   await new Promise<void>((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()));
   });
-  if (previousJwtSecret === undefined) {
-    delete process.env.JWT_SECRET;
-  } else {
-    process.env.JWT_SECRET = previousJwtSecret;
-  }
+  restoreEnv("JWT_SECRET", previousJwtSecret);
+  restoreEnv("GEMINI_API_KEY", previousGeminiApiKey);
+  restoreEnv("GEMINI_MODEL", previousGeminiModel);
 });
 
 function authorization(user: AuthenticatedUser): string {
@@ -80,15 +106,35 @@ function mockMatch(): void {
   queryMock.mockResolvedValueOnce({ rows: [match] });
 }
 
-function postMessage(body: unknown, user: AuthenticatedUser = fan): Promise<Response> {
+function geminiVerdictResponse(blocked: boolean, reason = ""): Response {
+  return new Response(
+    JSON.stringify({
+      candidates: [
+        {
+          finishReason: "STOP",
+          content: {
+            parts: [{ text: JSON.stringify({ blocked, reason }) }],
+          },
+        },
+      ],
+    }),
+    { status: 200, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+function postPayload(payload: Record<string, unknown>, user: AuthenticatedUser = fan): Promise<Response> {
   return fetch(`${baseUrl}/api/matches/demo/chat`, {
     method: "POST",
     headers: {
       Authorization: authorization(user),
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ body }),
+    body: JSON.stringify(payload),
   });
+}
+
+function postMessage(text: unknown, user: AuthenticatedUser = fan): Promise<Response> {
+  return postPayload({ text }, user);
 }
 
 describe("chat API", () => {
@@ -152,16 +198,18 @@ describe("chat API", () => {
     const unauthenticated = await fetch(`${baseUrl}/api/matches/demo/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ body: "Hello" }),
+      body: JSON.stringify({ text: "Hello" }),
     });
     expect(unauthenticated.status).toBe(401);
 
     expect((await postMessage("  ")).status).toBe(400);
     expect((await postMessage("x".repeat(301))).status).toBe(400);
+    expect((await postPayload({ text: "", body: "Valid fallback" })).status).toBe(400);
+    expect((await postPayload({})).status).toBe(400);
     expect(queryMock).not.toHaveBeenCalled();
   });
 
-  it("persists a valid post and publishes chat:message", async () => {
+  it("accepts { text } and persists a valid post while publishing chat:message", async () => {
     mockMatch();
     queryMock
       .mockResolvedValueOnce({ rows: [{ id: fan.id, name: "A Fan", muted_until: null }] })
@@ -196,24 +244,117 @@ describe("chat API", () => {
         type: "chat:message",
         message: expect.objectContaining({ id: messageId, body: "Four!" }),
       });
+      expect(geminiFetchMock).not.toHaveBeenCalled();
     } finally {
       unsubscribe();
     }
   });
 
-  it("blocks moderated content before inserting the message", async () => {
+  it("keeps { body } working as an alias for { text }", async () => {
+    mockMatch();
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: fan.id, name: "A Fan", muted_until: null }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: messageId,
+          match_id: match.id,
+          user_id: fan.id,
+          body: "What a six!",
+          created_at: new Date("2026-10-01T10:00:00.000Z"),
+        }],
+      });
+
+    const response = await postPayload({ body: "  What a six!  " });
+    expect(response.status).toBe(201);
+    expect(queryMock.mock.calls[2][1]).toEqual([match.id, fan.id, "What a six!"]);
+  });
+
+  it("blocks abusive content with 422 via fallback filter when GEMINI_API_KEY is unset", async () => {
     mockMatch();
     queryMock.mockResolvedValueOnce({ rows: [{ id: fan.id, name: "A Fan", muted_until: null }] });
     const response = await postMessage("That was shit.");
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(422);
     expect(await response.json()).toEqual({
       error: "Message contains language that is not allowed.",
     });
     expect(queryMock).toHaveBeenCalledTimes(2);
+    expect(geminiFetchMock).not.toHaveBeenCalled();
   });
 
-  it("returns 429 with Retry-After after five messages in ten seconds", async () => {
+  it("calls Gemini moderation before saving and blocks abusive messages with 422", async () => {
+    process.env.GEMINI_API_KEY = "test-key";
+    process.env.GEMINI_MODEL = "gemini-custom-model";
+    geminiFetchMock.mockResolvedValueOnce(
+      geminiVerdictResponse(true, "Harassment is not allowed."),
+    );
+    mockMatch();
+    queryMock.mockResolvedValueOnce({ rows: [{ id: fan.id, name: "A Fan", muted_until: null }] });
+
+    const blocked = await postMessage("You are terrible, shut up!");
+    expect(blocked.status).toBe(422);
+    expect(await blocked.json()).toEqual({ error: "Harassment is not allowed." });
+    expect(queryMock).toHaveBeenCalledTimes(2);
+    expect(geminiFetchMock).toHaveBeenCalledTimes(1);
+    expect(geminiFetchMock.mock.calls[0]?.[0]).toContain(
+      "/models/gemini-custom-model:generateContent",
+    );
+
+    queryMock.mockReset();
+    geminiFetchMock.mockReset();
+    geminiFetchMock.mockResolvedValueOnce(geminiVerdictResponse(false));
+    mockMatch();
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: fan.id, name: "A Fan", muted_until: null }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: messageId,
+          match_id: match.id,
+          user_id: fan.id,
+          body: "Great bowling!",
+          created_at: new Date("2026-10-01T10:00:00.000Z"),
+        }],
+      });
+
+    const allowed = await postMessage("Great bowling!");
+    expect(allowed.status).toBe(201);
+    expect(geminiFetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the local filter with 422 if Gemini fails or times out", async () => {
+    process.env.GEMINI_API_KEY = "test-key";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    geminiFetchMock.mockResolvedValueOnce(new Response("error", { status: 500 }));
+    mockMatch();
+    queryMock.mockResolvedValueOnce({ rows: [{ id: fan.id, name: "A Fan", muted_until: null }] });
+    const httpFailure = await postMessage("See https://bit.ly/spam");
+    expect(httpFailure.status).toBe(422);
+    expect(await httpFailure.json()).toEqual({
+      error: "Message contains a suspicious link.",
+    });
+
+    geminiFetchMock.mockImplementationOnce((_url, init) => (
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          const error = new Error("Aborted");
+          error.name = "AbortError";
+          reject(error);
+        });
+      })
+    ));
+    mockMatch();
+    queryMock.mockResolvedValueOnce({ rows: [{ id: fan.id, name: "A Fan", muted_until: null }] });
+    const timeoutFailure = await postMessage("goooooooo Tigers!");
+    expect(timeoutFailure.status).toBe(422);
+    expect(await timeoutFailure.json()).toEqual({
+      error: "Message contains excessive repeated characters.",
+    });
+  });
+
+  it("enforces the 429 rate limit before calling Gemini moderation", async () => {
+    process.env.GEMINI_API_KEY = "test-key";
+    geminiFetchMock.mockImplementation(async () => geminiVerdictResponse(false));
     queryMock.mockImplementation(async (sql: string) => {
       if (sql.includes("FROM matches")) {
         return { rows: [match] };
@@ -243,6 +384,7 @@ describe("chat API", () => {
     expect(await responses[5]?.json()).toEqual({
       error: "Too many messages. Please slow down.",
     });
+    expect(geminiFetchMock).toHaveBeenCalledTimes(5);
   });
 
   it("soft-deletes as the owner or moderator and broadcasts chat:deleted", async () => {

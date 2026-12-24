@@ -121,10 +121,11 @@ GET /api/matches/demo/chat?limit=50&before=2026-10-01T10:00:00.000Z
 
 Each message has `id`, `matchId`, `userId`, `userName`, `body`, and ISO `createdAt` fields. Match slugs such as `demo` and match UUIDs are accepted.
 
-- `POST /api/matches/:matchId/chat` requires `Authorization: Bearer <JWT>` and JSON `{ "body": "Great shot!" }`. The trimmed message must contain 1–300 characters. Success is `201` with `{ "message": { ... } }`.
+- `POST /api/matches/:matchId/chat` requires `Authorization: Bearer <JWT>` and JSON `{ "text": "Great shot!" }` (`{ "body": "Great shot!" }` is also accepted as a backwards-compatible alias when `text` is omitted). The trimmed message must contain 1–300 characters. Success is `201` with `{ "message": { ... } }`.
 - A user with an active mute receives `403` with `remainingSeconds` and `mutedUntil`.
-- Each user may post at most 5 messages per match in a rolling 10-second window. A burst beyond that returns `429`, a `Retry-After` header, and `{ "error": "Too many messages. Please slow down." }`.
-- Profanity and slurs are matched case-insensitively as whole words; repeated-character spam, multiple links, IP-address links, and common link shorteners are blocked with `400`. Defaults block common profanity. Set server-only `CHAT_BANNED_WORDS` to a comma-separated word list to configure the profanity terms. Word matching uses Unicode-aware boundaries, so matching a word fragment inside another word is avoided.
+- Each user may post at most 5 messages per match in a rolling 10-second window. This rate limit is enforced **before** calling Gemini moderation. A burst beyond that returns `429`, a `Retry-After` header, and `{ "error": "Too many messages. Please slow down." }`.
+- Before saving a message, the server moderates it with Gemini using the server-only `GEMINI_API_KEY` environment variable and a 4-second timeout (`4000` ms) so chat stays responsive. Set `GEMINI_MODEL` to override the model (defaults to `gemini-3.5-flash-lite`). Abusive messages are blocked with `422`.
+- If `GEMINI_API_KEY` is unset, or if the Gemini API call fails, times out, or returns an invalid response, moderation automatically falls back to the local word, repeated-character spam, and suspicious-link filter (also returning `422`). Profanity and slurs are matched case-insensitively as whole words using Unicode-aware boundaries; repeated-character spam, multiple links, IP-address links, and common link shorteners are blocked. Defaults block common profanity; set server-only `CHAT_BANNED_WORDS` to a comma-separated word list to configure the fallback profanity terms.
 - `DELETE /api/matches/:matchId/chat/:messageId` requires a Bearer token and is available to the message owner, admins, and moderators. It soft-deletes the message.
 - `POST /api/admin/users/:userId/mute` is admin/moderator-only and accepts `{ "durationMinutes": 1 }` through `{ "durationMinutes": 1440 }`; use `0` to unmute. The response includes `userId` and `mutedUntil`.
 
@@ -135,9 +136,9 @@ Chat shares the existing unauthenticated `/ws?matchId=demo` match room. Live mes
 Use an API request environment variable such as `{{baseUrl}}` (`http://localhost:3001` locally) and set `{{fanToken}}` / `{{adminToken}}` to JWTs returned by `/api/auth/login`. Set `{{messageId}}` from the successful POST response.
 
 1. **Check history:** send `GET {{baseUrl}}/api/matches/demo/chat`. Expect `200` and a `messages` array (possibly empty).
-2. **Post a message:** send `POST {{baseUrl}}/api/matches/demo/chat`, add `Authorization: Bearer {{fanToken}}` and `Content-Type: application/json`, and use `{ "body": "Great shot!" }`. Expect `201`; save `message.id` as `{{messageId}}`.
-3. **Check moderation:** repeat the POST with a blocked term (for example `shit`) in the body. Expect `400` with a moderation reason; no message is created.
-4. **Check burst limiting:** send five valid POST requests within 10 seconds, then send a sixth for the same user and match. The sixth should return `429` and include `Retry-After`. Wait for that interval before continuing to post as this user.
+2. **Post a message:** send `POST {{baseUrl}}/api/matches/demo/chat`, add `Authorization: Bearer {{fanToken}}` and `Content-Type: application/json`, and use `{ "text": "Great shot!" }` (`{ "body": "Great shot!" }` also works as an alias). Expect `201`; save `message.id` as `{{messageId}}`.
+3. **Check moderation:** repeat the POST with abusive text or a blocked term (for example `shit`) in `text`. Expect `422` with a moderation reason; no message is created.
+4. **Check burst limiting:** send five valid POST requests within 10 seconds, then send a sixth for the same user and match. The sixth should return `429` before calling Gemini moderation and include `Retry-After`. Wait for that interval before continuing to post as this user.
 5. **Delete the message:** send `DELETE {{baseUrl}}/api/matches/demo/chat/{{messageId}}` with `Authorization: Bearer {{fanToken}}`. Expect `200`; the message disappears from subsequent history reads.
 6. **Mute and unmute:** send `POST {{baseUrl}}/api/admin/users/{{fanUserId}}/mute` with `Authorization: Bearer {{adminToken}}`, JSON content type, and `{ "durationMinutes": 1 }`. A post using `{{fanToken}}` should return `403` with the remaining duration. Repeat the admin request with `{ "durationMinutes": 0 }`; subsequent fan messages can be submitted again.
 
