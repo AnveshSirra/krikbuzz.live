@@ -321,18 +321,45 @@ describe("chat API", () => {
     expect(geminiFetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back to the local filter with 422 if Gemini fails or times out", async () => {
+  it("blocks banned words, repeated-character flooding, and suspicious links with 422 before calling Gemini", async () => {
+    process.env.GEMINI_API_KEY = "test-key";
+    const cases: Array<[string, string]> = [
+      ["That was shit.", "Message contains language that is not allowed."],
+      ["goooooooooooooo Tigers!", "Message contains excessive repeated characters."],
+      ["Free tickets at https://bit.ly/spam", "Message contains a suspicious link."],
+    ];
+
+    for (const [text, expectedError] of cases) {
+      mockMatch();
+      queryMock.mockResolvedValueOnce({ rows: [{ id: fan.id, name: "A Fan", muted_until: null }] });
+      const response = await postMessage(text);
+      expect(response.status).toBe(422);
+      expect(await response.json()).toEqual({ error: expectedError });
+    }
+
+    expect(queryMock).toHaveBeenCalledTimes(6);
+    expect(geminiFetchMock).not.toHaveBeenCalled();
+  });
+
+  it("falls back gracefully for clean messages if Gemini fails or times out", async () => {
     process.env.GEMINI_API_KEY = "test-key";
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
     geminiFetchMock.mockResolvedValueOnce(new Response("error", { status: 500 }));
     mockMatch();
-    queryMock.mockResolvedValueOnce({ rows: [{ id: fan.id, name: "A Fan", muted_until: null }] });
-    const httpFailure = await postMessage("See https://bit.ly/spam");
-    expect(httpFailure.status).toBe(422);
-    expect(await httpFailure.json()).toEqual({
-      error: "Message contains a suspicious link.",
-    });
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: fan.id, name: "A Fan", muted_until: null }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: messageId,
+          match_id: match.id,
+          user_id: fan.id,
+          body: "YESSSSS! What a catch!",
+          created_at: new Date("2026-10-01T10:00:00.000Z"),
+        }],
+      });
+    const httpFailure = await postMessage("YESSSSS! What a catch!");
+    expect(httpFailure.status).toBe(201);
 
     geminiFetchMock.mockImplementationOnce((_url, init) => (
       new Promise<Response>((_resolve, reject) => {
@@ -344,12 +371,20 @@ describe("chat API", () => {
       })
     ));
     mockMatch();
-    queryMock.mockResolvedValueOnce({ rows: [{ id: fan.id, name: "A Fan", muted_until: null }] });
-    const timeoutFailure = await postMessage("goooooooo Tigers!");
-    expect(timeoutFailure.status).toBe(422);
-    expect(await timeoutFailure.json()).toEqual({
-      error: "Message contains excessive repeated characters.",
-    });
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: fan.id, name: "A Fan", muted_until: null }] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: messageId,
+          match_id: match.id,
+          user_id: fan.id,
+          body: "Great bowling!",
+          created_at: new Date("2026-10-01T10:00:00.000Z"),
+        }],
+      });
+    const timeoutFailure = await postMessage("Great bowling!");
+    expect(timeoutFailure.status).toBe(201);
+    expect(geminiFetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("enforces the 429 rate limit before calling Gemini moderation", async () => {

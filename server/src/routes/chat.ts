@@ -3,6 +3,7 @@ import { authenticate, requireAnyRole } from "../auth/middleware.js";
 import { pool } from "../db/pool.js";
 import { HttpError } from "../http/errors.js";
 import {
+  getModerationReason,
   moderateChatMessage,
   type ChatModerator,
 } from "../chat/moderation.js";
@@ -203,6 +204,7 @@ export function createChatRouter(
       }
     }
 
+    // 1. Enforce rate limit before any moderation work.
     const rateLimit = rateLimiter.consume(user.id, match.id);
     if (!rateLimit.allowed) {
       response.set("Retry-After", String(Math.max(1, Math.ceil(rateLimit.retryAfterMs / 1_000))));
@@ -210,6 +212,13 @@ export function createChatRouter(
       return;
     }
 
+    // 2. Run deterministic local checks before calling Gemini moderation.
+    const localModerationReason = getModerationReason(body);
+    if (localModerationReason) {
+      throw new HttpError(422, localModerationReason);
+    }
+
+    // 3. Call Gemini moderation (with automatic local fallback on unset key/error/timeout).
     const moderation = await moderateMessage(body);
     if (moderation.reason) {
       throw new HttpError(422, moderation.reason);

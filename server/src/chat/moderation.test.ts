@@ -60,11 +60,17 @@ describe("chat moderation", () => {
     expect(getModerationReason("Scunthorpe is a place.", ["cunt"])).toBeUndefined();
   });
 
-  it("blocks excessive repeated characters and suspicious links", () => {
+  it("allows normal cricket cheers while blocking excessive repeated characters and suspicious links", () => {
+    expect(getModerationReason("YESSSSS! What a shot!")).toBeUndefined();
+    expect(getModerationReason("Wooooow, six!!")).toBeUndefined();
+    expect(getModerationReason("NOOOOOO!")).toBeUndefined();
     expect(getModerationReason("goooooooo Tigers!")).toBe(
       "Message contains excessive repeated characters.",
     );
     expect(getModerationReason("See https://bit.ly/example")).toBe(
+      "Message contains a suspicious link.",
+    );
+    expect(getModerationReason("See https://www.bit.ly/example")).toBe(
       "Message contains a suspicious link.",
     );
     expect(getModerationReason("See https://127.0.0.1/spam")).toBe(
@@ -81,19 +87,38 @@ describe("chat moderation", () => {
     expect(getModerationReason("That was profanity.")).toBeUndefined();
   });
 
-  it("falls back to the local filter without calling Gemini when GEMINI_API_KEY is unset", async () => {
+  it("blocks locally without calling Gemini when GEMINI_API_KEY is unset and falls back for clean messages", async () => {
     const fetchMock = vi.fn();
 
     const blocked = await moderateChatMessage("That was shit.", { fetchImpl: fetchMock });
     expect(blocked).toEqual({
       reason: "Message contains language that is not allowed.",
-      source: "fallback",
+      source: "local",
     });
 
     const allowed = await moderateChatMessage("What a cover drive!", { fetchImpl: fetchMock });
     expect(allowed).toEqual({
       reason: undefined,
       source: "fallback",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("blocks banned words, repeated-character flooding, and shortened links before calling Gemini", async () => {
+    process.env.GEMINI_API_KEY = "test-key";
+    const fetchMock = vi.fn<typeof fetch>();
+
+    expect(await moderateChatMessage("That was shit.", { fetchImpl: fetchMock })).toEqual({
+      reason: "Message contains language that is not allowed.",
+      source: "local",
+    });
+    expect(await moderateChatMessage("goooooooooooooo Tigers!", { fetchImpl: fetchMock })).toEqual({
+      reason: "Message contains excessive repeated characters.",
+      source: "local",
+    });
+    expect(await moderateChatMessage("Free tickets at https://bit.ly/example", { fetchImpl: fetchMock })).toEqual({
+      reason: "Message contains a suspicious link.",
+      source: "local",
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -149,7 +174,7 @@ describe("chat moderation", () => {
     );
   });
 
-  it("falls back to the local filter when Gemini returns a fenced JSON block or invalid payload", async () => {
+  it("falls back gracefully for clean messages when Gemini returns a fenced JSON block or invalid payload", async () => {
     process.env.GEMINI_API_KEY = "test-key";
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const fetchMock = vi.fn<typeof fetch>()
@@ -160,30 +185,32 @@ describe("chat moderation", () => {
       reason: "Harassment",
       source: "gemini",
     });
-    expect(await moderateChatMessage("That was shit.", { fetchImpl: fetchMock })).toEqual({
-      reason: "Message contains language that is not allowed.",
+    expect(await moderateChatMessage("Brilliant bowling spell!", { fetchImpl: fetchMock })).toEqual({
+      reason: undefined,
       source: "fallback",
     });
   });
 
-  it("falls back to the local filter when Gemini errors or returns non-2xx", async () => {
+  it("falls back gracefully for clean messages when Gemini errors or receives an invalid model", async () => {
     process.env.GEMINI_API_KEY = "test-key";
+    process.env.GEMINI_MODEL = "nonexistent-model";
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const fetchMock = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response("upstream error", { status: 503 }))
+      .mockResolvedValueOnce(new Response("model not found", { status: 404 }))
       .mockRejectedValueOnce(new Error("network down"));
 
-    expect(await moderateChatMessage("goooooooo Tigers!", { fetchImpl: fetchMock })).toEqual({
-      reason: "Message contains excessive repeated characters.",
+    expect(await moderateChatMessage("Good line and length!", { fetchImpl: fetchMock })).toEqual({
+      reason: undefined,
       source: "fallback",
     });
-    expect(await moderateChatMessage("See https://bit.ly/example", { fetchImpl: fetchMock })).toEqual({
-      reason: "Message contains a suspicious link.",
+    expect(await moderateChatMessage("Close LBW shout!", { fetchImpl: fetchMock })).toEqual({
+      reason: undefined,
       source: "fallback",
     });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("aborts and falls back to the local filter when Gemini times out", async () => {
+  it("aborts and falls back gracefully for clean messages when Gemini times out", async () => {
     process.env.GEMINI_API_KEY = "test-key";
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const fetchMock = vi.fn<typeof fetch>((_url, init) => (
@@ -196,12 +223,12 @@ describe("chat moderation", () => {
       })
     ));
 
-    const result = await moderateChatMessage("That was shit.", {
+    const result = await moderateChatMessage("Nice fielding!", {
       fetchImpl: fetchMock,
       timeoutMs: 25,
     });
     expect(result).toEqual({
-      reason: "Message contains language that is not allowed.",
+      reason: undefined,
       source: "fallback",
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
