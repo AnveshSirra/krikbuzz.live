@@ -16,6 +16,9 @@ if (!Number.isInteger(port) || port < 1 || port > 65_535) {
 
 const app = createApp();
 const server = createServer(app);
+server.keepAliveTimeout = 120_000;
+server.headersTimeout = 125_000;
+
 const webSocketHub = attachWebSocketHub(server);
 const simulator = new DemoSimulator(
   async () => {
@@ -23,7 +26,8 @@ const simulator = new DemoSimulator(
   },
   2_000,
 );
-server.listen(port, () => {
+
+server.listen(port, "0.0.0.0", () => {
   simulator.start();
   console.log(`Krikbuzz Live API listening on port ${port}`);
 });
