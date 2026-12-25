@@ -165,14 +165,14 @@ M6 adds a shared Gemini client (`server/src/ai/gemini.ts`) that sends the API ke
 }
 ```
 
-- Controlled by `ENABLE_AI_COMMENTARY` (defaults to `true` when unset; set to `false` to disable). On unset `GEMINI_API_KEY`, `429`, invalid model, network error, timeout, or empty response, the deterministic fallback commentary already saved on the delivery is preserved silently.
+- Controlled by `ENABLE_AI_COMMENTARY` (defaults to `true` when unset; set to `false` to disable). On unset `GEMINI_API_KEY`, `429`, invalid model, network error, timeout, or empty response, the deterministic fallback commentary already saved on the delivery is preserved; provider and persistence failures do not expose raw error details.
 
 ### M6b — Grounded "Ask the Match"
 
 - `POST /api/matches/:id/ask` accepts `"demo"` or a match UUID and is **public** with optional `Authorization: Bearer <JWT>` auth (an invalid or expired optional token falls back to public IP-based rate limiting).
 - Request body: `{ "question": "Who is the top scorer?" }`. The trimmed question must be 1–300 characters; otherwise the API returns `400`. Unknown matches return `404`. Success returns `200` with `{ "answer": "..." }`.
 - Rate limit: 10 requests per 60 seconds per `user:<id>` when authenticated or `ip:<addr>` otherwise. Exceeding the limit returns `429` with a `Retry-After` header and `{ "error": "Too many questions. Please slow down." }`.
-- Grounding & fallback: `server/src/ai/matchContext.ts` deterministically computes match metadata, current and per-innings scorecards (reusing `scorecard.ts`), sorted batting/bowling summaries (including extras in runs conceded), wickets, and the last 10 deliveries. `server/src/ai/askMatch.ts` passes this JSON to `callGeminiGenerateContent()` at `temperature: 0` with strict anti-hallucination, missing-data refusal (toss, weather, pitch report, career stats, predictions, head-to-head), and prompt-injection rules treating the question as untrusted input. If `GEMINI_API_KEY` is unset or Gemini fails, times out, returns `429`, or returns an empty response, the endpoint still returns HTTP `200` with a concise deterministic fallback for basic stats (score, overs, run rate, wickets, top scorer, top bowler) or an explicit refusal for unsupported questions.
+- Grounding & fallback: `server/src/ai/matchContext.ts` deterministically computes match metadata, current and per-innings scorecards (reusing `scorecard.ts`), sorted batting/bowling summaries (including extras in runs conceded), wickets, and the last 10 deliveries in sequence order. `server/src/ai/askMatch.ts` passes only that structured context and the separately serialized user question to `callGeminiGenerateContent()` at `temperature: 0`. Unsupported and prompt-injection questions are refused before the model call; a model answer with ungrounded numeric claims falls back to the deterministic answer. If `GEMINI_API_KEY` is unset or Gemini fails, times out, returns `429`, or returns an empty response, the endpoint still returns HTTP `200` with a concise deterministic fallback for supported stats (score, overs, run rate, wickets, top scorer, top bowler, recent delivery) or an explicit refusal.
 
 ### Environment variables
 

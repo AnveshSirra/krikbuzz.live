@@ -239,4 +239,23 @@ describe("ball commentary", () => {
     expect(query).not.toHaveBeenCalled();
     expect(publishCommentary).not.toHaveBeenCalled();
   });
+
+  it("does not log raw persistence errors or broadcast commentary after a failed update", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const query = vi.fn(async () => {
+      throw new Error("request failed with secret-api-key");
+    });
+    const publishCommentary = vi.fn();
+
+    scheduleBallCommentary("match-1", "demo", makeBall(), {
+      generateCommentary: async () => "Driven through cover for four.",
+      query,
+      publishCommentary,
+    });
+    await flushMicrotasks();
+
+    expect(query).toHaveBeenCalledOnce();
+    expect(publishCommentary).not.toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-api-key");
+  });
 });

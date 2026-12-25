@@ -97,6 +97,14 @@ export interface MatchContext {
 export type MatchContextQuery = (sql: string, values: unknown[]) => Promise<{ rows: unknown[] }>;
 
 const RECENT_DELIVERIES_LIMIT = 10;
+const BOWLER_CREDITED_WICKET_TYPES = new Set([
+  "bowled",
+  "caught",
+  "caught and bowled",
+  "hit wicket",
+  "lbw",
+  "stumped",
+]);
 
 function roundRunRate(value: number): number {
   return Number(value.toFixed(2));
@@ -117,6 +125,7 @@ export function buildMatchContext(
   match: MatchContextMatchRow,
   deliveries: readonly MatchContextDeliveryRow[],
 ): MatchContext {
+  const orderedDeliveries = [...deliveries].sort((left, right) => left.seq - right.seq);
   const deliveriesByInnings = new Map<number, MatchContextDeliveryRow[]>();
   const battingMap = new Map<string, BattingSummary>();
   const bowlingMap = new Map<string, BowlingSummary>();
@@ -153,7 +162,7 @@ export function buildMatchContext(
     return entry;
   };
 
-  for (const delivery of deliveries) {
+  for (const delivery of orderedDeliveries) {
     const inningsList = deliveriesByInnings.get(delivery.innings) ?? [];
     inningsList.push(delivery);
     deliveriesByInnings.set(delivery.innings, inningsList);
@@ -193,7 +202,10 @@ export function buildMatchContext(
         bowler.legalBalls += 1;
       }
       bowler.runsConceded += delivery.runs_off_bat + delivery.extras;
-      if (delivery.wicket_type !== null) {
+      if (
+        delivery.wicket_type !== null &&
+        BOWLER_CREDITED_WICKET_TYPES.has(delivery.wicket_type.trim().toLowerCase())
+      ) {
         bowler.wickets += 1;
       }
     }
@@ -253,7 +265,7 @@ export function buildMatchContext(
         left.player.localeCompare(right.player),
     );
 
-  const recentDeliveries: RecentDeliverySummary[] = deliveries
+  const recentDeliveries: RecentDeliverySummary[] = orderedDeliveries
     .slice(-RECENT_DELIVERIES_LIMIT)
     .map((delivery) => ({
       innings: delivery.innings,

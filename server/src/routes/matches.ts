@@ -1,5 +1,9 @@
 import { Router } from "express";
-import { answerMatchQuestion, type AskMatchResult } from "../ai/askMatch.js";
+import {
+  answerMatchQuestion,
+  validateAskMatchQuestion,
+  type AskMatchResult,
+} from "../ai/askMatch.js";
 import { authenticate, optionalAuthenticate, requireRole } from "../auth/middleware.js";
 import { ChatRateLimiter } from "../chat/rateLimiter.js";
 import { pool } from "../db/pool.js";
@@ -61,7 +65,6 @@ export interface MatchesRouterOptions {
 
 const matchStatuses = new Set(["scheduled", "live", "completed", "abandoned"]);
 const smallintMaximum = 32_767;
-const askQuestionMaximumLength = 300;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -354,14 +357,7 @@ export function createMatchesRouter(
   router.post("/matches/:id/ask", optionalAuthenticate, async (request, response) => {
     const matchIdentifier = getPathParam(request.params.id, "id");
     const body = getRequestBody(request.body);
-    if (typeof body.question !== "string") {
-      throw new HttpError(400, "question must be a non-empty string of at most 300 characters.");
-    }
-    const question = body.question.trim();
-    const questionLength = Array.from(question).length;
-    if (questionLength < 1 || questionLength > askQuestionMaximumLength) {
-      throw new HttpError(400, "question must be a non-empty string of at most 300 characters.");
-    }
+    const question = validateAskMatchQuestion(body.question);
 
     const clientKey = request.authUser
       ? `user:${request.authUser.id}`

@@ -1,6 +1,6 @@
 import { getGeminiApiKey } from "../config/env.js";
 import { pool } from "../db/pool.js";
-import { getErrorCode, getSafeErrorMessage } from "../http/errors.js";
+import { getErrorCode } from "../http/errors.js";
 import {
   publishCommentaryUpdate,
   type CommentaryUpdate,
@@ -179,7 +179,6 @@ export function scheduleBallCommentary(
     } catch (error) {
       console.warn("Failed to update AI ball commentary.", {
         code: getErrorCode(error) ?? "unknown",
-        message: getSafeErrorMessage(error),
       });
     }
   })();

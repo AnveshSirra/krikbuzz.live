@@ -110,6 +110,7 @@ describe("matchContext", () => {
     expect(context.recentDeliveries).toHaveLength(10);
     expect(context.recentDeliveries[0]).toMatchObject({ innings: 1, overBall: "1.3", wicketType: "bowled" });
     expect(context.recentDeliveries[9]).toMatchObject({ innings: 2, overBall: "1.6", striker: "Meera Iyer", runsOffBat: 2 });
+    expect(buildMatchContext(demoMatch, [...deliveries].reverse())).toEqual(context);
   });
 
   it("includes an empty current innings scorecard when no deliveries exist yet", () => {
@@ -130,6 +131,17 @@ describe("matchContext", () => {
     expect(context.bowling).toEqual([]);
     expect(context.wickets).toEqual([]);
     expect(context.recentDeliveries).toEqual([]);
+  });
+
+  it("counts a run out as a team wicket but not as a bowler wicket", () => {
+    const context = buildMatchContext(
+      { ...demoMatch, current_innings: 1, slug: "test-match" },
+      [makeDelivery(1, { wicket_type: "run out", dismissed_player: "Arjun Rao" })],
+    );
+
+    expect(context.currentScorecard.wickets).toBe(1);
+    expect(context.wickets).toHaveLength(1);
+    expect(context.bowling[0]?.wickets).toBe(0);
   });
 
   it("resolves matches by UUID or demo slug and returns null when missing", async () => {
