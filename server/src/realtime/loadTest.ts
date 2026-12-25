@@ -14,6 +14,12 @@ interface ReceivedBall {
 
 const clientCount = 50;
 const timeoutMs = 20_000;
+const transientFrameTypes = new Set([
+  "commentary",
+  "leaderboard",
+  "chat:message",
+  "chat:deleted",
+]);
 
 function getWebSocketUrl(serverUrl: string, since: number): URL {
   const url = new URL("/ws", serverUrl);
@@ -53,6 +59,7 @@ async function main(): Promise<void> {
   const url = getWebSocketUrl(serverUrl, baselineSeq);
   const sockets: WebSocket[] = [];
   const received = Array.from({ length: clientCount }, () => new Map<number, ReceivedBall>());
+  const lastSeqByClient = Array<number>(clientCount).fill(baselineSeq);
   const errors: Error[] = [];
   let cleaningUp = false;
 
@@ -71,18 +78,27 @@ async function main(): Promise<void> {
         socket.on("message", (data) => {
           try {
             const serialized = data.toString();
-            const message = JSON.parse(serialized) as BallMessage;
+            const message = JSON.parse(serialized) as { type?: unknown; seq?: unknown };
+            if (typeof message.type === "string" && transientFrameTypes.has(message.type)) {
+              return;
+            }
             if (message.type !== "ball" || !Number.isInteger(message.seq)) {
               errors.push(new Error(`Client ${index + 1} received an invalid ball message.`));
               return;
             }
-            if (!clientReceived.has(message.seq)) {
-              clientReceived.set(message.seq, {
-                message,
-                receivedAt: Date.now(),
-                serialized,
-              });
+            const ballMessage = message as BallMessage;
+            if (ballMessage.seq <= lastSeqByClient[index]!) {
+              errors.push(new Error(
+                `Client ${index + 1} received duplicate or out-of-order seq ${ballMessage.seq} (last ${lastSeqByClient[index]}).`,
+              ));
+              return;
             }
+            lastSeqByClient[index] = ballMessage.seq;
+            clientReceived.set(ballMessage.seq, {
+              message: ballMessage,
+              receivedAt: Date.now(),
+              serialized,
+            });
           } catch {
             errors.push(new Error(`Client ${index + 1} received invalid JSON.`));
           }

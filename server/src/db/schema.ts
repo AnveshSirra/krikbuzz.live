@@ -86,6 +86,8 @@ const statements = [
   `ALTER TABLE deliveries
     DROP CONSTRAINT IF EXISTS deliveries_match_id_over_number_ball_in_over_key`,
   `CREATE UNIQUE INDEX IF NOT EXISTS deliveries_seq_unique_idx ON deliveries (seq)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS deliveries_match_seq_unique_idx
+    ON deliveries (match_id, seq)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS deliveries_match_innings_position_unique_idx
     ON deliveries (match_id, innings, over_number, ball_in_over)`,
   `CREATE INDEX IF NOT EXISTS deliveries_match_innings_seq_idx
