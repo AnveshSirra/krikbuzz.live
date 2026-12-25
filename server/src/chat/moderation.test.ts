@@ -174,6 +174,25 @@ describe("chat moderation", () => {
     );
   });
 
+  it("handles candidate SAFETY blocks and caps overly long block reasons", async () => {
+    process.env.GEMINI_API_KEY = "test-key";
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(geminiJsonResponse("", "SAFETY"))
+      .mockResolvedValueOnce(
+        geminiJsonResponse(JSON.stringify({ blocked: true, reason: "x".repeat(500) })),
+      );
+
+    expect(await moderateChatMessage("Abusive message", { fetchImpl: fetchMock })).toEqual({
+      reason: "Message violates chat moderation guidelines.",
+      source: "gemini",
+    });
+
+    const longReason = await moderateChatMessage("Abusive message", { fetchImpl: fetchMock });
+    expect(longReason.source).toBe("gemini");
+    expect(longReason.reason).toHaveLength(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("falls back gracefully for clean messages when Gemini returns a fenced JSON block or invalid payload", async () => {
     process.env.GEMINI_API_KEY = "test-key";
     vi.spyOn(console, "warn").mockImplementation(() => {});

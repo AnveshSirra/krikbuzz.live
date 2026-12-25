@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
-import type { Server } from "node:http";
+import { createServer, type Server } from "node:http";
+import WebSocket from "ws";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { issueAccessToken, type AuthenticatedUser } from "../auth/tokens.js";
 import { moderateChatMessage } from "../chat/moderation.js";
@@ -16,6 +17,7 @@ vi.mock("../db/pool.js", () => ({
 
 import { createApp } from "../app.js";
 import { subscribeToChatEvents } from "../realtime/chatPublisher.js";
+import { attachWebSocketHub, type WebSocketHub } from "../realtime/webSocketHub.js";
 
 const previousJwtSecret = process.env.JWT_SECRET;
 const previousGeminiApiKey = process.env.GEMINI_API_KEY;
@@ -59,17 +61,19 @@ const tokens = new Map(
 );
 
 let server: Server;
+let webSocketHub: WebSocketHub;
 let baseUrl: string;
 
 beforeAll(async () => {
-  server = createApp({
+  server = createServer(createApp({
     chatRateLimiter: rateLimiter,
     moderateChatMessage: (message) => moderateChatMessage(message, {
       fetchImpl: geminiFetchMock,
       timeoutMs: 25,
     }),
-  }).listen(0);
-  await new Promise<void>((resolve) => server.once("listening", resolve));
+  }));
+  webSocketHub = attachWebSocketHub(server);
+  await new Promise<void>((resolve) => server.listen(0, resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 
@@ -90,6 +94,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
+  await webSocketHub.close();
   await new Promise<void>((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()));
   });
@@ -245,6 +250,105 @@ describe("chat API", () => {
         message: expect.objectContaining({ id: messageId, body: "Four!" }),
       });
       expect(geminiFetchMock).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("broadcasts an accepted chat message over WebSocket to clients subscribed to the match", async () => {
+    queryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes("WITH target_match AS")) {
+        return {
+          rows: [{
+            target_id: match.id,
+            target_slug: "demo",
+            ball: null,
+            score_runs: null,
+            score_wickets: null,
+            score_legal_balls: null,
+          }],
+        };
+      }
+      if (sql.includes("FROM matches")) {
+        return { rows: [match] };
+      }
+      if (sql.includes("FROM users")) {
+        return { rows: [{ id: fan.id, name: "A Fan", muted_until: null }] };
+      }
+      return {
+        rows: [{
+          id: messageId,
+          match_id: match.id,
+          user_id: fan.id,
+          body: "What a boundary!",
+          created_at: new Date("2026-10-01T10:00:00.000Z"),
+        }],
+      };
+    });
+
+    const socket = new WebSocket(
+      `ws://127.0.0.1:${(server.address() as AddressInfo).port}/ws?matchId=demo`,
+    );
+    const frames: Array<Record<string, unknown>> = [];
+    socket.on("message", (data) => {
+      frames.push(JSON.parse(data.toString()) as Record<string, unknown>);
+    });
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", () => resolve());
+      socket.once("error", reject);
+    });
+
+    try {
+      const response = await postMessage("What a boundary!");
+      expect(response.status).toBe(201);
+      const body = await response.json() as { message: unknown };
+      const deadline = Date.now() + 2_000;
+      while (frames.length < 1 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(frames).toEqual([{ type: "chat:message", message: body.message }]);
+    } finally {
+      socket.close();
+    }
+  });
+
+  it("does not publish chat events for blocked or rate-limited posts", async () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeToChatEvents(listener);
+    try {
+      mockMatch();
+      queryMock.mockResolvedValueOnce({ rows: [{ id: fan.id, name: "A Fan", muted_until: null }] });
+      expect((await postMessage("That was shit.")).status).toBe(422);
+      expect(listener).not.toHaveBeenCalled();
+      rateLimiter.reset();
+
+      queryMock.mockImplementation(async (sql: string) => {
+        if (sql.includes("FROM matches")) {
+          return { rows: [match] };
+        }
+        if (sql.includes("FROM users")) {
+          return { rows: [{ id: fan.id, name: "A Fan", muted_until: null }] };
+        }
+        return {
+          rows: [{
+            id: messageId,
+            match_id: match.id,
+            user_id: fan.id,
+            body: "Go Tigers",
+            created_at: new Date("2026-10-01T10:00:00.000Z"),
+          }],
+        };
+      });
+      const responses = await Promise.all(
+        Array.from({ length: 6 }, () => postMessage("Go Tigers")),
+      );
+      expect(responses.map((response) => response.status)).toEqual([
+        201, 201, 201, 201, 201, 429,
+      ]);
+      expect(listener).toHaveBeenCalledTimes(5);
+      for (const call of listener.mock.calls) {
+        expect(call[2]).toMatchObject({ type: "chat:message" });
+      }
     } finally {
       unsubscribe();
     }
