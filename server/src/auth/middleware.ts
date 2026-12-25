@@ -23,6 +23,31 @@ export function authenticate(request: Request, response: Response, next: NextFun
   }
 }
 
+export function optionalAuthenticate(
+  request: Request,
+  _response: Response,
+  next: NextFunction,
+): void {
+  const authorization = request.get("authorization");
+  const parts = authorization?.trim().split(/\s+/) ?? [];
+
+  if (parts.length !== 2 || parts[0].toLowerCase() !== "bearer" || !parts[1]) {
+    next();
+    return;
+  }
+
+  try {
+    request.authUser = verifyAccessToken(parts[1]);
+  } catch (error) {
+    if (!(error instanceof InvalidTokenError)) {
+      next(error);
+      return;
+    }
+  }
+
+  next();
+}
+
 export function requireRole(role: UserRole) {
   return (request: Request, response: Response, next: NextFunction): void => {
     if (!request.authUser) {

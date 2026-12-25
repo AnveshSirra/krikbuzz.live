@@ -1,5 +1,7 @@
 import { Router } from "express";
-import { authenticate, requireRole } from "../auth/middleware.js";
+import { answerMatchQuestion, type AskMatchResult } from "../ai/askMatch.js";
+import { authenticate, optionalAuthenticate, requireRole } from "../auth/middleware.js";
+import { ChatRateLimiter } from "../chat/rateLimiter.js";
 import { pool } from "../db/pool.js";
 import { insertAdminDelivery } from "../db/adminDelivery.js";
 import { HttpError } from "../http/errors.js";
@@ -47,9 +49,19 @@ interface DeliveryRow {
 }
 
 export type MatchSimulation = (matchIdentifier: string) => Promise<SimulationResult>;
+export type MatchQuestionHandler = (
+  matchIdentifier: string,
+  question: string,
+) => Promise<AskMatchResult>;
+
+export interface MatchesRouterOptions {
+  askMatch?: MatchQuestionHandler;
+  askRateLimiter?: ChatRateLimiter;
+}
 
 const matchStatuses = new Set(["scheduled", "live", "completed", "abandoned"]);
 const smallintMaximum = 32_767;
+const askQuestionMaximumLength = 300;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -215,8 +227,14 @@ async function getScorecard(matchId: string, innings: number): Promise<Scorecard
 
 export function createMatchesRouter(
   simulateBall: MatchSimulation = simulateMatchBall,
+  options: MatchesRouterOptions = {},
 ): Router {
   const router = Router();
+  const askMatch: MatchQuestionHandler = options.askMatch ?? answerMatchQuestion;
+  const askRateLimiter = options.askRateLimiter ?? new ChatRateLimiter({
+    maximumMessages: 10,
+    windowMs: 60_000,
+  });
 
   router.get("/matches", async (_request, response) => {
     const result = await pool.query<MatchRow>(
@@ -331,6 +349,32 @@ export function createMatchesRouter(
     response.status(200).json({
       leaderboard: await loadLeaderboard(match.id),
     });
+  });
+
+  router.post("/matches/:id/ask", optionalAuthenticate, async (request, response) => {
+    const matchIdentifier = getPathParam(request.params.id, "id");
+    const body = getRequestBody(request.body);
+    if (typeof body.question !== "string") {
+      throw new HttpError(400, "question must be a non-empty string of at most 300 characters.");
+    }
+    const question = body.question.trim();
+    const questionLength = Array.from(question).length;
+    if (questionLength < 1 || questionLength > askQuestionMaximumLength) {
+      throw new HttpError(400, "question must be a non-empty string of at most 300 characters.");
+    }
+
+    const clientKey = request.authUser
+      ? `user:${request.authUser.id}`
+      : `ip:${request.ip || request.socket.remoteAddress || "unknown"}`;
+    const rateLimit = askRateLimiter.consume(clientKey, "ask");
+    if (!rateLimit.allowed) {
+      response.set("Retry-After", String(Math.max(1, Math.ceil(rateLimit.retryAfterMs / 1_000))));
+      response.status(429).json({ error: "Too many questions. Please slow down." });
+      return;
+    }
+
+    const result = await askMatch(matchIdentifier, question);
+    response.status(200).json({ answer: result.answer });
   });
 
   router.get("/matches/:slug", async (request, response) => {

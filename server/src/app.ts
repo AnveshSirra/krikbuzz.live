@@ -6,13 +6,19 @@ import authRouter from "./routes/auth.js";
 import type { ChatModerator } from "./chat/moderation.js";
 import { ChatRateLimiter } from "./chat/rateLimiter.js";
 import { createChatRouter } from "./routes/chat.js";
-import { createMatchesRouter, type MatchSimulation } from "./routes/matches.js";
+import {
+  createMatchesRouter,
+  type MatchQuestionHandler,
+  type MatchSimulation,
+} from "./routes/matches.js";
 import { getErrorCode, getSafeErrorMessage, HttpError } from "./http/errors.js";
 
 export function createApp(options: {
   simulateBall?: MatchSimulation;
   chatRateLimiter?: ChatRateLimiter;
   moderateChatMessage?: ChatModerator;
+  askMatch?: MatchQuestionHandler;
+  askRateLimiter?: ChatRateLimiter;
 } = {}): Express {
   const app = express();
 
@@ -25,7 +31,10 @@ export function createApp(options: {
 
   app.use("/api", authRouter);
   app.use("/api", createChatRouter(options.chatRateLimiter, options.moderateChatMessage));
-  app.use("/api", createMatchesRouter(options.simulateBall));
+  app.use("/api", createMatchesRouter(options.simulateBall, {
+    askMatch: options.askMatch,
+    askRateLimiter: options.askRateLimiter,
+  }));
   app.use((_request, response) => {
     response.status(404).json({ error: "Not found." });
   });

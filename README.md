@@ -144,3 +144,94 @@ Use an API request environment variable such as `{{baseUrl}}` (`http://localhost
 6. **Mute and unmute:** send `POST {{baseUrl}}/api/admin/users/{{fanUserId}}/mute` with `Authorization: Bearer {{adminToken}}`, JSON content type, and `{ "durationMinutes": 1 }`. A post using `{{fanToken}}` should return `403` with the remaining duration. Repeat the admin request with `{ "durationMinutes": 0 }`; subsequent fan messages can be submitted again.
 
 Connect a WebSocket client to `{{baseUrl}}/ws?matchId=demo` (use `ws://` locally, `wss://` in production) while posting/deleting messages to observe the two chat event types live.
+
+## M6: Non-blocking ball commentary & grounded Ask the Match
+
+M6 adds a shared Gemini client (`server/src/ai/gemini.ts`) that sends the API key strictly in the `x-goog-api-key` header with `AbortController` timeouts and secret-safe error handling. No database schema changes are required beyond Part 2/M5.
+
+### M6a — Non-blocking ball commentary
+
+- After `COMMIT` and `publishCommittedBall()`, both `server/src/simulator/simulateBall.ts` and `server/src/db/adminDelivery.ts` invoke `scheduleBallCommentary()` **without awaiting it** so ball persistence and `type: "ball"` fan-out are never blocked. In `adminDelivery.ts`, AI commentary is skipped when an explicit `input.commentary` value is provided.
+- `generateBallCommentary()` sends only delivery facts (innings, over, ball, runs, extras, legality, wicket, players), enforces a `4000` ms timeout, sanitizes output to a single line, and caps length at 200 characters.
+- Generated commentary is **both** persisted via `UPDATE deliveries SET commentary = $2 WHERE id = $1` **and** broadcast as a live transient WebSocket event without modifying `seq`:
+
+```json
+{
+  "type": "commentary",
+  "match_id": "demo",
+  "seq": 42,
+  "id": "delivery-uuid",
+  "commentary": "Crisply driven through extra cover for four!"
+}
+```
+
+- Controlled by `ENABLE_AI_COMMENTARY` (defaults to `true` when unset; set to `false` to disable). On unset `GEMINI_API_KEY`, `429`, invalid model, network error, timeout, or empty response, the deterministic fallback commentary already saved on the delivery is preserved silently.
+
+### M6b — Grounded "Ask the Match"
+
+- `POST /api/matches/:id/ask` accepts `"demo"` or a match UUID and is **public** with optional `Authorization: Bearer <JWT>` auth (an invalid or expired optional token falls back to public IP-based rate limiting).
+- Request body: `{ "question": "Who is the top scorer?" }`. The trimmed question must be 1–300 characters; otherwise the API returns `400`. Unknown matches return `404`. Success returns `200` with `{ "answer": "..." }`.
+- Rate limit: 10 requests per 60 seconds per `user:<id>` when authenticated or `ip:<addr>` otherwise. Exceeding the limit returns `429` with a `Retry-After` header and `{ "error": "Too many questions. Please slow down." }`.
+- Grounding & fallback: `server/src/ai/matchContext.ts` deterministically computes match metadata, current and per-innings scorecards (reusing `scorecard.ts`), sorted batting/bowling summaries (including extras in runs conceded), wickets, and the last 10 deliveries. `server/src/ai/askMatch.ts` passes this JSON to `callGeminiGenerateContent()` at `temperature: 0` with strict anti-hallucination, missing-data refusal (toss, weather, pitch report, career stats, predictions, head-to-head), and prompt-injection rules treating the question as untrusted input. If `GEMINI_API_KEY` is unset or Gemini fails, times out, returns `429`, or returns an empty response, the endpoint still returns HTTP `200` with a concise deterministic fallback for basic stats (score, overs, run rate, wickets, top scorer, top bowler) or an explicit refusal for unsupported questions.
+
+### Environment variables
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | unset | Server-only key sent via `x-goog-api-key`. When unset, M6a keeps deterministic commentary and M6b uses deterministic stats fallback/refusals. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Optional model override for Gemini calls. |
+| `ENABLE_AI_COMMENTARY` | `true` | Optional flag to enable/disable M6a (`false`, `0`, `no`, `off` disable AI commentary calls). |
+
+### Live smoke-test commands (Render)
+
+Set `baseUrl` to `https://krikbuzz-live-y46q.onrender.com` in Thunder Client, or run the commands below in your terminal:
+
+```bash
+# M6a: watch live ball + transient commentary frames over WebSocket (e.g. wscat or Thunder Client WS)
+npx wscat -c "wss://krikbuzz-live-y46q.onrender.com/ws?matchId=demo"
+
+# M6a: confirm persisted commentary on recent balls
+curl -s "https://krikbuzz-live-y46q.onrender.com/api/matches/demo/balls?since=0"
+
+# M6b: grounded stats question (expect 200 { "answer": "..." })
+curl -s -X POST "https://krikbuzz-live-y46q.onrender.com/api/matches/demo/ask" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What is the current score and run rate?"}'
+
+# M6b: unsupported question (expect 200 refusal referencing only recorded match facts)
+curl -s -X POST "https://krikbuzz-live-y46q.onrender.com/api/matches/demo/ask" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"Who won the toss and what is the weather forecast?"}'
+
+# M6b: validation (expect 400) and missing match (expect 404)
+curl -i -X POST "https://krikbuzz-live-y46q.onrender.com/api/matches/demo/ask" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"   "}'
+curl -i -X POST "https://krikbuzz-live-y46q.onrender.com/api/matches/does-not-exist/ask" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What is the score?"}'
+
+# M6b: burst rate limit (11th request within 60s returns 429 with Retry-After)
+for i in $(seq 1 11); do
+  curl -s -o /dev/null -w "req $i -> %{http_code}\n" \
+    -X POST "https://krikbuzz-live-y46q.onrender.com/api/matches/demo/ask" \
+    -H "Content-Type: application/json" \
+    -d '{"question":"What is the score?"}'
+done
+```
+
+For PowerShell, replace the rate-limit loop with:
+
+```powershell
+1..11 | ForEach-Object {
+  try {
+    $res = Invoke-WebRequest -UseBasicParsing -Method Post `
+      -Uri "https://krikbuzz-live-y46q.onrender.com/api/matches/demo/ask" `
+      -ContentType "application/json" `
+      -Body '{"question":"What is the score?"}'
+    "req $_ -> $($res.StatusCode)"
+  } catch {
+    "req $_ -> $([int]$_.Exception.Response.StatusCode)"
+  }
+}
+```

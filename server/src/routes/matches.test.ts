@@ -17,6 +17,8 @@ vi.mock("../db/pool.js", () => ({
 }));
 
 import { createApp } from "../app.js";
+import { ChatRateLimiter } from "../chat/rateLimiter.js";
+import { HttpError } from "../http/errors.js";
 import { subscribeToCommittedBalls } from "../realtime/ballPublisher.js";
 
 const previousJwtSecret = process.env.JWT_SECRET;
@@ -65,11 +67,16 @@ const simulationResult: SimulationResult = {
 let server: Server;
 let baseUrl: string;
 const simulateBall = vi.fn(async (_identifier: string) => simulationResult);
+const askMatch = vi.fn(async (_identifier: string, _question: string) => ({
+  answer: "Tigers are 18/1 in 1.1 overs.",
+  source: "fallback" as const,
+}));
+const askRateLimiter = new ChatRateLimiter({ maximumMessages: 10, windowMs: 60_000 });
 const fanToken = issueAccessToken(fan);
 const adminToken = issueAccessToken(admin);
 
 beforeAll(async () => {
-  server = createApp({ simulateBall }).listen(0);
+  server = createApp({ simulateBall, askMatch, askRateLimiter }).listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const address = server.address() as AddressInfo;
   baseUrl = `http://127.0.0.1:${address.port}`;
@@ -81,6 +88,8 @@ afterEach(() => {
   clientQueryMock.mockReset();
   releaseMock.mockReset();
   simulateBall.mockClear();
+  askMatch.mockClear();
+  askRateLimiter.reset();
 });
 
 afterAll(async () => {
@@ -623,5 +632,88 @@ describe("match routes", () => {
     });
 
     expect(response.status).toBe(409);
+  });
+
+  it("validates POST /api/matches/:id/ask payloads with 400", async () => {
+    for (const payload of [
+      {},
+      { question: "" },
+      { question: "   " },
+      { question: 42 },
+      { question: "x".repeat(301) },
+    ]) {
+      const response = await fetch(`${baseUrl}/api/matches/demo/ask`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      expect(response.status).toBe(400);
+    }
+    expect(askMatch).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when POST /api/matches/:id/ask targets a missing match", async () => {
+    askMatch.mockRejectedValueOnce(new HttpError(404, "Match not found."));
+
+    const response = await fetch(`${baseUrl}/api/matches/missing-match/ask`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: "What is the score?" }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "Match not found." });
+  });
+
+  it("answers POST /api/matches/:id/ask with 200 { answer } and supports optional Bearer auth", async () => {
+    const publicResponse = await fetch(`${baseUrl}/api/matches/demo/ask`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: "  What is the score?  " }),
+    });
+
+    expect(publicResponse.status).toBe(200);
+    expect(await publicResponse.json()).toEqual({ answer: "Tigers are 18/1 in 1.1 overs." });
+    expect(askMatch).toHaveBeenCalledWith("demo", "What is the score?");
+
+    const invalidBearerResponse = await fetch(`${baseUrl}/api/matches/demo/ask`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer invalid-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ question: "Overs bowled?" }),
+    });
+    expect(invalidBearerResponse.status).toBe(200);
+  });
+
+  it("rate limits POST /api/matches/:id/ask per IP or authenticated user with 429 and Retry-After", async () => {
+    for (let i = 0; i < 10; i += 1) {
+      const response = await fetch(`${baseUrl}/api/matches/demo/ask`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: "What is the score?" }),
+      });
+      expect(response.status).toBe(200);
+    }
+
+    const limitedIpResponse = await fetch(`${baseUrl}/api/matches/demo/ask`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: "What is the score?" }),
+    });
+    expect(limitedIpResponse.status).toBe(429);
+    expect(Number(limitedIpResponse.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+
+    // Authenticated user gets an independent bucket.
+    const authedResponse = await fetch(`${baseUrl}/api/matches/demo/ask`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${fanToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ question: "What is the score?" }),
+    });
+    expect(authedResponse.status).toBe(200);
   });
 });
