@@ -1,0 +1,270 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { buildStreamUrl } from "../lib/streamConfig";
+import {
+  applyCommentaryPatch,
+  mergeDelivery,
+  parseStreamFrame,
+} from "../lib/streamParser";
+import type {
+  BallDelivery,
+  ConnectionStatus,
+  Scorecard,
+  StreamConfig,
+} from "../types/match";
+
+const INITIAL_BACKOFF_MS = 1_000;
+const MAX_BACKOFF_MS = 15_000;
+
+export interface MatchStreamState {
+  status: ConnectionStatus;
+  paused: boolean;
+  deliveries: BallDelivery[];
+  scorecard: Scorecard | null;
+  lastSeq: number;
+  receivedCount: number;
+  ignoredMalformedCount: number;
+  reconnectAttempt: number;
+  activeUrl: string;
+  pause: () => void;
+  resume: () => void;
+  reconnect: () => void;
+}
+
+export function useMatchStream(config: StreamConfig): MatchStreamState {
+  const [status, setStatus] = useState<ConnectionStatus>("connecting");
+  const [paused, setPaused] = useState(false);
+  const [deliveries, setDeliveries] = useState<BallDelivery[]>([]);
+  const [scorecard, setScorecard] = useState<Scorecard | null>(null);
+  const [lastSeq, setLastSeq] = useState(config.initialSince);
+  const [receivedCount, setReceivedCount] = useState(0);
+  const [ignoredMalformedCount, setIgnoredMalformedCount] = useState(0);
+  const [reconnectAttempt, setReconnectAttempt] = useState(0);
+  const [activeUrl, setActiveUrl] = useState(() => buildStreamUrl(config, config.initialSince));
+
+  const socketRef = useRef<WebSocket | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
+  const pausedRef = useRef(false);
+  const lastSeqRef = useRef(config.initialSince);
+  const seenKeysRef = useRef<Set<string>>(new Set());
+  const attemptRef = useRef(0);
+  const generationRef = useRef(0);
+  const mountedRef = useRef(true);
+  const configRef = useRef(config);
+  configRef.current = config;
+
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, []);
+
+  const closeCurrentSocket = useCallback(() => {
+    const existing = socketRef.current;
+    socketRef.current = null;
+    if (existing) {
+      existing.onopen = null;
+      existing.onmessage = null;
+      existing.onerror = null;
+      existing.onclose = null;
+      if (
+        existing.readyState === WebSocket.OPEN ||
+        existing.readyState === WebSocket.CONNECTING
+      ) {
+        existing.close(1000, "Client reset");
+      }
+    }
+  }, []);
+
+  const connect = useCallback(
+    (isRetry: boolean) => {
+      if (!mountedRef.current || pausedRef.current) {
+        return;
+      }
+
+      clearRetryTimer();
+      closeCurrentSocket();
+
+      const generation = ++generationRef.current;
+      const url = buildStreamUrl(configRef.current, lastSeqRef.current);
+      setActiveUrl(url);
+      setStatus(isRetry ? "reconnecting" : "connecting");
+
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(url);
+      } catch {
+        if (mountedRef.current && generation === generationRef.current && !pausedRef.current) {
+          setStatus("closed");
+        }
+        return;
+      }
+
+      socketRef.current = ws;
+
+      ws.onopen = () => {
+        if (!mountedRef.current || generation !== generationRef.current) {
+          ws.close(1000, "Stale socket");
+          return;
+        }
+        attemptRef.current = 0;
+        setReconnectAttempt(0);
+        setStatus("live");
+      };
+
+      ws.onmessage = (event) => {
+        if (!mountedRef.current || generation !== generationRef.current) {
+          return;
+        }
+        if (typeof event.data !== "string") {
+          setIgnoredMalformedCount((count) => count + 1);
+          return;
+        }
+
+        const parsed = parseStreamFrame(event.data, configRef.current.matchId);
+        if (!parsed) {
+          setIgnoredMalformedCount((count) => count + 1);
+          return;
+        }
+
+        if (parsed.kind === "ignored") {
+          return;
+        }
+
+        if (parsed.kind === "scorecard") {
+          setScorecard(parsed.scorecard);
+          return;
+        }
+
+        if (parsed.kind === "commentary") {
+          setDeliveries((prev) => applyCommentaryPatch(prev, parsed.patch));
+          return;
+        }
+
+        if (parsed.ball.seq !== null && parsed.ball.seq > lastSeqRef.current) {
+          lastSeqRef.current = parsed.ball.seq;
+          setLastSeq(parsed.ball.seq);
+        }
+
+        if (parsed.scorecard) {
+          setScorecard(parsed.scorecard);
+        }
+
+        const isNewDelivery = !seenKeysRef.current.has(parsed.ball.key) &&
+          !(parsed.ball.id !== null && seenKeysRef.current.has(`id:${parsed.ball.match_id}:${parsed.ball.id}`));
+        if (isNewDelivery) {
+          seenKeysRef.current.add(parsed.ball.key);
+          if (parsed.ball.id !== null) {
+            seenKeysRef.current.add(`id:${parsed.ball.match_id}:${parsed.ball.id}`);
+          }
+          if (seenKeysRef.current.size > 5_000) {
+            const firstKey = seenKeysRef.current.values().next().value;
+            if (firstKey !== undefined) {
+              seenKeysRef.current.delete(firstKey);
+            }
+          }
+          setReceivedCount((count) => count + 1);
+        }
+
+        setDeliveries((prev) => mergeDelivery(prev, parsed.ball).deliveries);
+      };
+
+      ws.onerror = () => {
+        // Browsers always emit onclose right after onerror; handle transition there.
+      };
+
+      ws.onclose = () => {
+        if (!mountedRef.current || generation !== generationRef.current) {
+          return;
+        }
+        socketRef.current = null;
+
+        if (pausedRef.current) {
+          setStatus("closed");
+          return;
+        }
+
+        const nextAttempt = attemptRef.current + 1;
+        attemptRef.current = nextAttempt;
+        setReconnectAttempt(nextAttempt);
+        setStatus("reconnecting");
+
+        const baseDelay = Math.min(
+          MAX_BACKOFF_MS,
+          INITIAL_BACKOFF_MS * Math.pow(1.7, nextAttempt - 1),
+        );
+        const jitter = Math.random() * 400;
+        retryTimerRef.current = window.setTimeout(() => {
+          connect(true);
+        }, Math.round(baseDelay + jitter));
+      };
+    },
+    [clearRetryTimer, closeCurrentSocket],
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    pausedRef.current = false;
+    lastSeqRef.current = config.initialSince;
+    seenKeysRef.current = new Set();
+    attemptRef.current = 0;
+
+    setPaused(false);
+    setDeliveries([]);
+    setScorecard(null);
+    setLastSeq(config.initialSince);
+    setReceivedCount(0);
+    setIgnoredMalformedCount(0);
+    setReconnectAttempt(0);
+
+    connect(false);
+
+    return () => {
+      mountedRef.current = false;
+      generationRef.current += 1;
+      clearRetryTimer();
+      closeCurrentSocket();
+    };
+  }, [config.wsBaseUrl, config.matchId, config.initialSince, connect, clearRetryTimer, closeCurrentSocket]);
+
+  const pause = useCallback(() => {
+    pausedRef.current = true;
+    setPaused(true);
+    generationRef.current += 1;
+    clearRetryTimer();
+    closeCurrentSocket();
+    setStatus("closed");
+  }, [clearRetryTimer, closeCurrentSocket]);
+
+  const resume = useCallback(() => {
+    if (!pausedRef.current) return;
+    pausedRef.current = false;
+    setPaused(false);
+    attemptRef.current = 0;
+    setReconnectAttempt(0);
+    connect(false);
+  }, [connect]);
+
+  const reconnect = useCallback(() => {
+    pausedRef.current = false;
+    setPaused(false);
+    attemptRef.current = 0;
+    setReconnectAttempt(0);
+    connect(true);
+  }, [connect]);
+
+  return {
+    status,
+    paused,
+    deliveries,
+    scorecard,
+    lastSeq,
+    receivedCount,
+    ignoredMalformedCount,
+    reconnectAttempt,
+    activeUrl,
+    pause,
+    resume,
+    reconnect,
+  };
+}
