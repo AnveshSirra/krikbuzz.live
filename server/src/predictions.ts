@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { HttpError } from "./http/errors.js";
+import { getErrorCode, HttpError } from "./http/errors.js";
 import { withMatchSerialization } from "./realtime/matchSerialization.js";
 
 type PredictionDatabase = Pick<Pool, "query" | "connect">;
@@ -121,18 +121,25 @@ export async function submitPrediction(
         : 1;
 
       if (innings !== targetInnings || over !== targetOver) {
-        throw new HttpError(409, "Wrong over.");
+        throw new HttpError(409, "Predictions are only accepted for the next unstarted over.");
       }
 
       if (targetOver > state.overs_limit) {
-        throw new HttpError(409, "Wrong over.");
+        throw new HttpError(409, "Predictions are only accepted for the next unstarted over.");
       }
 
-      await client.query(
-        `INSERT INTO predictions (match_id, user_id, innings, over, bucket)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [match.id, userId, targetInnings, targetOver, bucket],
-      );
+      try {
+        await client.query(
+          `INSERT INTO predictions (match_id, user_id, innings, over, bucket)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [match.id, userId, targetInnings, targetOver, bucket],
+        );
+      } catch (error) {
+        if (getErrorCode(error) === "23505") {
+          throw new HttpError(409, "A prediction for this over already exists.");
+        }
+        throw error;
+      }
       await client.query("COMMIT");
       committed = true;
     } catch (error) {
