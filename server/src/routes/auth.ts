@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { hashPassword, isSupportedPasswordForLogin, isValidPassword, verifyPassword } from "../auth/passwords.js";
-import { issueAccessToken } from "../auth/tokens.js";
+import { issueAccessToken, type UserRole } from "../auth/tokens.js";
 import { pool } from "../db/pool.js";
 import { HttpError } from "../http/errors.js";
 
@@ -8,7 +8,7 @@ interface PublicUser {
   id: string;
   name: string;
   email: string;
-  role: "fan" | "admin";
+  role: UserRole;
   created_at: Date;
 }
 
