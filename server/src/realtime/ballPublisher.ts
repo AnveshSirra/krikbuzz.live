@@ -53,6 +53,16 @@ export interface LeaderboardUpdate {
 type LeaderboardListener = (matchId: string, publicMatchId: string, update: LeaderboardUpdate) => void;
 const leaderboardListeners = new Set<LeaderboardListener>();
 
+export interface CommentaryUpdate {
+  type: "commentary";
+  match_id: string;
+  seq: number;
+  id: string;
+  commentary: string;
+}
+type CommentaryListener = (matchId: string, publicMatchId: string, update: CommentaryUpdate) => void;
+const commentaryListeners = new Set<CommentaryListener>();
+
 export function serializeBallEvent(ball: PersistedBall, scorecard: Scorecard): BallEvent {
   const createdAt = ball.created_at instanceof Date
     ? ball.created_at.toISOString()
@@ -128,4 +138,33 @@ export function publishLeaderboardUpdate(
 export function subscribeToLeaderboardUpdates(listener: LeaderboardListener): () => void {
   leaderboardListeners.add(listener);
   return () => leaderboardListeners.delete(listener);
+}
+
+export function publishCommentaryUpdate(
+  matchId: string,
+  publicMatchId: string,
+  update: Omit<CommentaryUpdate, "type">,
+): void {
+  const payload: CommentaryUpdate = {
+    type: "commentary",
+    match_id: update.match_id,
+    seq: update.seq,
+    id: update.id,
+    commentary: update.commentary,
+  };
+  for (const listener of commentaryListeners) {
+    try {
+      listener(matchId, publicMatchId, payload);
+    } catch (error) {
+      console.error("Failed to publish a commentary update.", {
+        code: getErrorCode(error) ?? "unknown",
+        message: getSafeErrorMessage(error),
+      });
+    }
+  }
+}
+
+export function subscribeToCommentaryUpdates(listener: CommentaryListener): () => void {
+  commentaryListeners.add(listener);
+  return () => commentaryListeners.delete(listener);
 }

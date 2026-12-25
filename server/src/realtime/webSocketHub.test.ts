@@ -9,7 +9,11 @@ vi.mock("../db/pool.js", () => ({
   pool: { query: poolQueryMock },
 }));
 
-import { publishCommittedBall, type PersistedBall } from "./ballPublisher.js";
+import {
+  publishCommentaryUpdate,
+  publishCommittedBall,
+  type PersistedBall,
+} from "./ballPublisher.js";
 import { publishChatDeleted, publishChatMessage } from "./chatPublisher.js";
 import { attachWebSocketHub, type WebSocketHub } from "./webSocketHub.js";
 import type { Scorecard } from "../scorecard.js";
@@ -166,6 +170,37 @@ describe("WebSocket live ball feed", () => {
       { type: "chat:deleted", matchId: "demo", messageId: message.id },
     ]);
     client.socket.close();
+  });
+
+  it("broadcasts transient commentary updates after the ball without altering seq or leaking across matches", async () => {
+    const clientA = await openSocket("demo");
+    const clientB = await openSocket(matchB);
+
+    publishCommittedBall(matchA, makeBall(10, "demo"), scorecard);
+    publishCommentaryUpdate(matchA, "demo", {
+      match_id: "demo",
+      seq: 10,
+      id: "ball-10",
+      commentary: "Crisply driven through mid-off for one.",
+    });
+    publishCommittedBall(matchA, makeBall(11, "demo"), scorecard);
+
+    await waitForMessages(clientA, 3);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(clientA.messages[0]).toMatchObject({ type: "ball", match_id: "demo", seq: 10 });
+    expect(clientA.messages[1]).toEqual({
+      type: "commentary",
+      match_id: "demo",
+      seq: 10,
+      id: "ball-10",
+      commentary: "Crisply driven through mid-off for one.",
+    });
+    expect(clientA.messages[2]).toMatchObject({ type: "ball", match_id: "demo", seq: 11 });
+    expect(clientB.messages).toHaveLength(0);
+
+    clientA.socket.close();
+    clientB.socket.close();
   });
 
   it("replays ordered balls and then sends later live balls with the ball event shape", async () => {

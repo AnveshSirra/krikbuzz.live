@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import { pool } from "../db/pool.js";
 import { HttpError } from "../http/errors.js";
 import { computeScorecard, type Scorecard } from "../scorecard.js";
+import { scheduleBallCommentary } from "../ai/commentary.js";
 import { publishCommittedBall } from "../realtime/ballPublisher.js";
 import { publishLeaderboardUpdate } from "../realtime/ballPublisher.js";
 import { withMatchSerialization } from "../realtime/matchSerialization.js";
@@ -257,6 +258,7 @@ async function simulateMatchBallById(
       match_id: match.slug === "demo" ? "demo" : match.id,
     };
     publishCommittedBall(match.id, publicBall, scorecard);
+    scheduleBallCommentary(match.id, publicBall.match_id, publicBall);
     if (leaderboardChanged) {
       publishLeaderboardUpdate(match.id, publicBall.match_id, await loadLeaderboard(match.id));
     }

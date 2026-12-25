@@ -5,8 +5,10 @@ import { parseSince } from "../http/sequence.js";
 import { loadMatchReplay } from "./replay.js";
 import { subscribeToChatEvents, type ChatEvent } from "./chatPublisher.js";
 import {
+  subscribeToCommentaryUpdates,
   subscribeToCommittedBalls,
   subscribeToLeaderboardUpdates,
+  type CommentaryUpdate,
   type CommittedBall,
   type LeaderboardUpdate,
 } from "./ballPublisher.js";
@@ -53,6 +55,7 @@ export class WebSocketHub {
   private readonly clientsBySocket = new WeakMap<WebSocket, ClientState>();
   private readonly unsubscribe: () => void;
   private readonly unsubscribeLeaderboard: () => void;
+  private readonly unsubscribeCommentary: () => void;
   private readonly unsubscribeChat: () => void;
   private readonly heartbeat: NodeJS.Timeout;
   private readonly drainTimeoutMs: number;
@@ -100,6 +103,9 @@ export class WebSocketHub {
     this.unsubscribeLeaderboard = subscribeToLeaderboardUpdates(
       (matchId, publicMatchId, update) => this.broadcastLeaderboard(matchId, publicMatchId, update),
     );
+    this.unsubscribeCommentary = subscribeToCommentaryUpdates(
+      (matchId, publicMatchId, update) => this.broadcastCommentary(matchId, publicMatchId, update),
+    );
     this.unsubscribeChat = subscribeToChatEvents(
       (matchId, publicMatchId, event) => this.broadcastChatEvent(matchId, publicMatchId, event),
     );
@@ -115,6 +121,7 @@ export class WebSocketHub {
     clearInterval(this.heartbeat);
     this.unsubscribe();
     this.unsubscribeLeaderboard();
+    this.unsubscribeCommentary();
     this.unsubscribeChat();
     this.server?.off("upgrade", this.handleUpgrade);
     this.server = undefined;
@@ -275,6 +282,37 @@ export class WebSocketHub {
             }
           });
         }
+      }
+    }
+  }
+
+  private broadcastCommentary(
+    matchId: string,
+    publicMatchId: string,
+    update: CommentaryUpdate,
+  ): void {
+    const frame = JSON.stringify(update);
+    const recipients = new Set<ClientState>();
+    for (const key of new Set([matchId.toLowerCase(), publicMatchId])) {
+      for (const client of this.clientsByMatch.get(key) ?? []) {
+        recipients.add(client);
+      }
+    }
+
+    for (const client of recipients) {
+      if (client.socket.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+      try {
+        client.socket.send(frame, (error) => {
+          if (error) {
+            logWebSocketError("Commentary WebSocket send failed.", error);
+            this.disconnectSlowClient(client);
+          }
+        });
+      } catch (error) {
+        logWebSocketError("Commentary WebSocket send failed.", error);
+        this.disconnectSlowClient(client);
       }
     }
   }

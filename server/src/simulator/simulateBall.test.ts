@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { connectMock, poolQueryMock, queryMock, releaseMock } = vi.hoisted(() => ({
   connectMock: vi.fn(),
@@ -13,17 +13,40 @@ vi.mock("../db/pool.js", () => ({
 
 import { createOutcome, simulateMatchBall } from "./simulateBall.js";
 import { FALCONS_PLAYERS, TIGERS_PLAYERS } from "./players.js";
-import { subscribeToCommittedBalls } from "../realtime/ballPublisher.js";
+import {
+  subscribeToCommentaryUpdates,
+  subscribeToCommittedBalls,
+} from "../realtime/ballPublisher.js";
 
 const demoMatchId = "00000000-0000-4000-8000-000000000001";
+const originalGeminiApiKey = process.env.GEMINI_API_KEY;
+const originalEnableAiCommentary = process.env.ENABLE_AI_COMMENTARY;
 
 beforeEach(() => {
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.ENABLE_AI_COMMENTARY;
   connectMock.mockResolvedValue({ query: queryMock, release: releaseMock });
   poolQueryMock.mockResolvedValue({ rows: [{ id: demoMatchId }] });
 });
 
 afterEach(() => {
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.ENABLE_AI_COMMENTARY;
+  vi.unstubAllGlobals();
   vi.resetAllMocks();
+});
+
+afterAll(() => {
+  if (originalGeminiApiKey === undefined) {
+    delete process.env.GEMINI_API_KEY;
+  } else {
+    process.env.GEMINI_API_KEY = originalGeminiApiKey;
+  }
+  if (originalEnableAiCommentary === undefined) {
+    delete process.env.ENABLE_AI_COMMENTARY;
+  } else {
+    process.env.ENABLE_AI_COMMENTARY = originalEnableAiCommentary;
+  }
 });
 
 describe("simulateMatchBall", () => {
@@ -252,5 +275,109 @@ describe("simulateMatchBall", () => {
       wicketType: null,
       commentary: "Played for 3.",
     });
+  });
+
+  it("commits and publishes the ball without waiting for AI commentary, then persists and broadcasts it", async () => {
+    process.env.GEMINI_API_KEY = "test-key";
+    let releaseFetch!: (response: Response) => void;
+    const fetchMock = vi.fn<typeof fetch>(() => new Promise<Response>((resolve) => {
+      releaseFetch = resolve;
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const newBall = {
+      id: "00000000-0000-4000-8000-000000000010",
+      seq: 5,
+      match_id: demoMatchId,
+      innings: 1,
+      over_number: 1,
+      ball_in_over: 1,
+      runs_off_bat: 4,
+      extras: 0,
+      is_legal: true,
+      wicket_type: null,
+      dismissed_player: null,
+      striker: TIGERS_PLAYERS[0],
+      non_striker: TIGERS_PLAYERS[1],
+      bowler: FALCONS_PLAYERS[0],
+      commentary: "Played for 4.",
+      created_at: new Date("2026-01-01T00:00:00.000Z"),
+    };
+
+    queryMock
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [{
+          id: demoMatchId,
+          slug: "demo",
+          status: "live",
+          current_innings: 1,
+          overs_limit: 20,
+          score: {},
+        }],
+      })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [newBall] })
+      .mockResolvedValueOnce({
+        rows: [{ runs_off_bat: 4, extras: 0, is_legal: true, wicket_type: null }],
+      })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] });
+
+    poolQueryMock
+      .mockResolvedValueOnce({ rows: [{ id: demoMatchId }] })
+      .mockResolvedValueOnce({ rowCount: 1 });
+
+    const order: string[] = [];
+    const unsubscribeBall = subscribeToCommittedBalls(() => {
+      order.push("ball");
+    });
+    const commentaryPublished = new Promise<Record<string, unknown>>((resolve) => {
+      const unsubscribeCommentary = subscribeToCommentaryUpdates((matchId, publicMatchId, update) => {
+        order.push("commentary");
+        expect(matchId).toBe(demoMatchId);
+        expect(publicMatchId).toBe("demo");
+        unsubscribeCommentary();
+        resolve(update as unknown as Record<string, unknown>);
+      });
+    });
+
+    const rolls = [10, 5, 99];
+    const result = await simulateMatchBall("demo", () => rolls.shift() ?? 0);
+    unsubscribeBall();
+
+    expect(result.ball.commentary).toBe("Played for 4.");
+    expect(order).toEqual(["ball"]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(poolQueryMock).toHaveBeenCalledTimes(1);
+
+    releaseFetch(new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: {
+              parts: [{ text: "Raced away to the boundary for four!" }],
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ));
+
+    const update = await commentaryPublished;
+    expect(order).toEqual(["ball", "commentary"]);
+    expect(update).toEqual({
+      type: "commentary",
+      match_id: "demo",
+      seq: 5,
+      id: newBall.id,
+      commentary: "Raced away to the boundary for four!",
+    });
+    expect(poolQueryMock).toHaveBeenNthCalledWith(
+      2,
+      "UPDATE deliveries SET commentary = $2 WHERE id = $1",
+      [newBall.id, "Raced away to the boundary for four!"],
+    );
   });
 });

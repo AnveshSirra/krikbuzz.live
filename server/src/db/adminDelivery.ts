@@ -1,6 +1,7 @@
 import { pool } from "./pool.js";
 import { HttpError } from "../http/errors.js";
 import { computeScorecard, type Delivery } from "../scorecard.js";
+import { scheduleBallCommentary } from "../ai/commentary.js";
 import { publishCommittedBall, type PersistedBall } from "../realtime/ballPublisher.js";
 import { withMatchSerialization } from "../realtime/matchSerialization.js";
 import { publishLeaderboardUpdate } from "../realtime/ballPublisher.js";
@@ -140,6 +141,9 @@ export async function insertAdminDelivery(
         match_id: match.slug === "demo" ? "demo" : match.id,
       };
       publishCommittedBall(match.id, publicDelivery, scorecard);
+      if (input.commentary == null) {
+        scheduleBallCommentary(match.id, publicDelivery.match_id, publicDelivery);
+      }
       if (leaderboardChanged) {
         publishLeaderboardUpdate(match.id, publicDelivery.match_id, await loadLeaderboard(match.id));
       }

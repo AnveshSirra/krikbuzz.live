@@ -20,7 +20,9 @@ import { createApp } from "../app.js";
 import { subscribeToCommittedBalls } from "../realtime/ballPublisher.js";
 
 const previousJwtSecret = process.env.JWT_SECRET;
+const previousEnableAiCommentary = process.env.ENABLE_AI_COMMENTARY;
 process.env.JWT_SECRET = randomBytes(32).toString("hex");
+process.env.ENABLE_AI_COMMENTARY = "false";
 
 const fan = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -90,6 +92,12 @@ afterAll(async () => {
     delete process.env.JWT_SECRET;
   } else {
     process.env.JWT_SECRET = previousJwtSecret;
+  }
+
+  if (previousEnableAiCommentary === undefined) {
+    delete process.env.ENABLE_AI_COMMENTARY;
+  } else {
+    process.env.ENABLE_AI_COMMENTARY = previousEnableAiCommentary;
   }
 });
 
