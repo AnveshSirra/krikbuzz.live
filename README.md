@@ -303,3 +303,13 @@ Current verification:
 - Server TypeScript build: passes.
 - Web Vitest suite: 3 test files, 16 tests, 0 failures.
 - Existing live WebSocket, auth, chat, predictions, innings summary, and fallback commentary functionality remains intact.
+
+### UI/chart QA fixes
+
+- Navigation match/view state is derived explicitly by the active section and match mode, keeping desktop side-bar and mobile bottom-bar selection synchronized.
+- Bottom navigation remains visible while the match area scrolls, and the top-level app layout prevents horizontal page overflow.
+- Scorecards now expose runs needed and balls left for chase innings with finite-number formatting guards.
+- Bowling tables include dot, boundary, wide, and no-ball figures while staying horizontally contained on narrow screens.
+- Scorecard, replay, and match-event sections separate current partnerships, fall-of-wickets, matchups, impact substitutions, and squads.
+- Analytics show explicit zero-data states, finite phase run-rates, inning-filtered top performers, and bounded wagon-wheel/pitch-map SVG layouts.
+- Replay position changes rebuild from the canonical delivery prefix rather than appending to live delivery state.

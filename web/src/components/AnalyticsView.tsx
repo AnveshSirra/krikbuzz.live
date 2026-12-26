@@ -6,6 +6,10 @@ interface AnalyticsViewProps {
   snapshot: MatchSnapshot;
 }
 
+function safeFixed(value: number, digits = 2): string {
+  return Number.isFinite(value) ? value.toFixed(digits) : "0.00";
+}
+
 export function AnalyticsView({ snapshot }: AnalyticsViewProps) {
   const [selectedInnings, setSelectedInnings] = useState<number | "all">("all");
   const availableInnings = useMemo(
@@ -100,6 +104,11 @@ export function AnalyticsView({ snapshot }: AnalyticsViewProps) {
         <h3 className="text-[11px] font-bold tracking-wide text-slate-500 uppercase">
           Scoring breakdown
         </h3>
+        {scopedAnalytics.breakdown.totalDeliveries === 0 ? (
+          <p className="mt-3 rounded-xl bg-slate-50 p-4 text-center text-xs text-slate-500">
+            No scoring data is available at this replay position.
+          </p>
+        ) : (
         <div className="mt-3 flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
           {(() => {
             const colors = ["#94a3b8", "#1a4b3d", "#4d7c0f", "#0891b2", "#0ea5e9", "#10b981", "#f59e0b"];
@@ -137,6 +146,7 @@ export function AnalyticsView({ snapshot }: AnalyticsViewProps) {
             ))}
           </div>
         </div>
+        )}
       </section>
 
       <section className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-slate-200/80">
@@ -144,6 +154,9 @@ export function AnalyticsView({ snapshot }: AnalyticsViewProps) {
           Over by over · Manhattan
         </h3>
         <div className="mt-3 flex h-32 items-end gap-1 overflow-x-auto pb-1">
+          {scopedAnalytics.breakdown.totalDeliveries === 0 && (
+            <p className="m-auto text-xs text-slate-500">No over data is available.</p>
+          )}
           {scopedAnalytics.overByOver.map((over) => (
             <div key={over.over} className="relative flex min-w-[18px] flex-1 flex-col items-center gap-1">
               <div
@@ -184,7 +197,7 @@ export function AnalyticsView({ snapshot }: AnalyticsViewProps) {
                   <td className="py-1.5 font-semibold text-slate-900">{phase.label}</td>
                   <td className="py-1.5 text-right">{phase.runs}</td>
                   <td className="py-1.5 text-right">{phase.wickets}</td>
-                  <td className="py-1.5 text-right">{phase.runRate.toFixed(2)}</td>
+                  <td className="py-1.5 text-right">{safeFixed(phase.runRate)}</td>
                   <td className="py-1.5 text-right text-slate-600">{phase.dotPercent.toFixed(0)}</td>
                   <td className="py-1.5 text-right text-slate-600">
                     {phase.boundaryPercent.toFixed(0)}

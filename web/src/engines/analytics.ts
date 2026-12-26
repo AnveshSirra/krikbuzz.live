@@ -336,7 +336,12 @@ export function buildAnalyticsSnapshot(
     snapshot.deliveries.filter((delivery) => delivery.innings === innings).length > 0
       ? snapshot.deliveries.filter((delivery) => delivery.innings === innings)
       : snapshot.deliveries;
-  const ranked = rankTopPerformers(snapshot);
+  const scopedSnapshot: MatchSnapshot = {
+    ...snapshot,
+    innings: snapshot.innings.filter((inning) => inning.innings === innings),
+    deliveries: selected,
+  };
+  const ranked = rankTopPerformers(scopedSnapshot);
 
   return {
     innings,

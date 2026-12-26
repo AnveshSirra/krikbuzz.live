@@ -70,7 +70,7 @@ export function App() {
   );
 
   return (
-    <div className="flex min-h-dvh flex-col bg-[#f3f5f4] text-slate-900">
+    <div className="flex min-h-dvh flex-col overflow-x-hidden bg-[#f3f5f4] text-slate-900">
       <TopBar />
 
       <div className="flex min-h-0 flex-1">

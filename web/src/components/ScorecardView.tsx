@@ -9,6 +9,10 @@ function teamName(snapshot: MatchSnapshot, teamId: string): string {
   return snapshot.metadata.teams.find((team) => team.id === teamId)?.shortName ?? teamId;
 }
 
+function safeFixed(value: number, digits = 2): string {
+  return Number.isFinite(value) ? value.toFixed(digits) : "0.00";
+}
+
 function getMatchups(deliveries: readonly CanonicalDelivery[], innings: number) {
   const map = new Map<string, { batter: string; bowler: string; runs: number; balls: number; wickets: number }>();
   for (const delivery of deliveries.filter((ball) => ball.innings === innings)) {
@@ -58,9 +62,15 @@ function InningsCard({ innings, snapshot }: { innings: InningsSnapshot; snapshot
       </div>
 
       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-medium text-slate-600 tabular-nums">
-        <span>CRR {innings.metrics.crr.toFixed(2)}</span>
+        <span>CRR {safeFixed(innings.metrics.crr)}</span>
         {innings.metrics.target !== null && <span>Target {innings.metrics.target}</span>}
-        {innings.metrics.rrr !== null && <span>RRR {innings.metrics.rrr.toFixed(2)}</span>}
+        {innings.metrics.rrr !== null && <span>RRR {safeFixed(innings.metrics.rrr)}</span>}
+        {innings.metrics.runsRequired !== null && (
+          <span>Need {innings.metrics.runsRequired} run{innings.metrics.runsRequired === 1 ? "" : "s"}</span>
+        )}
+        {innings.metrics.legalBallsRemaining > 0 && (
+          <span>{innings.metrics.legalBallsRemaining} ball{innings.metrics.legalBallsRemaining === 1 ? "" : "s"} left</span>
+        )}
         {innings.striker && <span>Striker {innings.striker}</span>}
       </div>
 
@@ -164,6 +174,11 @@ function InningsCard({ innings, snapshot }: { innings: InningsSnapshot; snapshot
 
       <div className="mt-4">
         <h4 className="text-[11px] font-bold tracking-wide text-slate-500 uppercase">Head-to-head matchups</h4>
+        {snapshot.deliveries.length === 0 ? (
+          <p className="mt-1.5 rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
+            Matchups will appear after the first delivery.
+          </p>
+        ) : (
         <div className="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
           {getMatchups(snapshot.deliveries, innings.innings).map((matchup) => (
             <div key={`${matchup.batter}-${matchup.bowler}`} className="rounded-xl bg-slate-50 px-3 py-2 text-[11px]">
@@ -174,6 +189,7 @@ function InningsCard({ innings, snapshot }: { innings: InningsSnapshot; snapshot
             </div>
           ))}
         </div>
+        )}
       </div>
     </section>
   );

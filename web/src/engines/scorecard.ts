@@ -357,7 +357,7 @@ export class InningsLedger {
 
     const inningsExtras: InningsExtras = { ...this.extras };
     const partnerships = this.partnerships.slice();
-    if (this.striker && this.nonStriker) {
+    if (this.striker && this.nonStriker && this.wickets < 10 && this.status === "in_progress") {
       partnerships.push({
         batterOne: this.striker,
         batterTwo: this.nonStriker,

@@ -48,7 +48,15 @@ function buttonClass(active: boolean): string {
 
 export function SideBar({ section, matchMode, onSelect, accountPanel }: NavigationBarsProps) {
   const activeMatch =
-    section === "completed" ? "completed" : matchMode === "live" ? "live" : "final";
+    section === "live"
+      ? "live"
+      : section === "completed"
+        ? "completed"
+        : section === "final"
+          ? "final"
+          : matchMode === "live"
+            ? "live"
+            : "final";
 
   return (
     <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
@@ -79,12 +87,20 @@ export function SideBar({ section, matchMode, onSelect, accountPanel }: Navigati
 
 export function BottomBar({ section, matchMode, onSelect }: NavigationBarsProps) {
   const activeMatch =
-    section === "completed" ? "completed" : matchMode === "live" ? "live" : "final";
+    section === "live"
+      ? "live"
+      : section === "completed"
+        ? "completed"
+        : section === "final"
+          ? "final"
+          : matchMode === "live"
+            ? "live"
+            : "final";
 
   return (
     <nav
       aria-label="Match and view navigation"
-      className="shrink-0 border-t border-slate-200 bg-white px-2 py-1.5 lg:hidden"
+      className="sticky bottom-0 z-40 shrink-0 border-t border-slate-200 bg-white px-2 py-1.5 lg:hidden"
     >
       <div className="no-scrollbar flex gap-1 overflow-x-auto">
         {MATCH_OPTIONS.map((option) => (
