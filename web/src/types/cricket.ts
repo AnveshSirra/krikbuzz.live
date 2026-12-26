@@ -150,6 +150,8 @@ export interface BowlerFigures {
   dotBalls: number;
   wides: number;
   noBalls: number;
+  fours: number;
+  sixes: number;
 }
 
 export interface FallOfWicket {
@@ -161,6 +163,15 @@ export interface FallOfWicket {
   dismissal: string;
   partnershipRuns: number;
   partnershipBalls: number;
+}
+
+export interface Partnership {
+  batterOne: string;
+  batterTwo: string;
+  runs: number;
+  balls: number;
+  wicketNumber: number | null;
+  endedBy: string | null;
 }
 
 export interface InningsExtras extends DeliveryExtras {
@@ -194,6 +205,7 @@ export interface InningsSnapshot {
   batting: BatterFigures[];
   bowling: BowlerFigures[];
   fallOfWickets: FallOfWicket[];
+  partnerships: Partnership[];
   striker: string | null;
   nonStriker: string | null;
   currentBowler: string | null;

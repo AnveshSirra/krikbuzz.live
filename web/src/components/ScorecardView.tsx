@@ -1,5 +1,5 @@
 import { formatOvers } from "../engines/format";
-import type { InningsSnapshot, MatchSnapshot } from "../types/cricket";
+import type { CanonicalDelivery, InningsSnapshot, MatchSnapshot } from "../types/cricket";
 
 interface ScorecardViewProps {
   snapshot: MatchSnapshot;
@@ -7,6 +7,25 @@ interface ScorecardViewProps {
 
 function teamName(snapshot: MatchSnapshot, teamId: string): string {
   return snapshot.metadata.teams.find((team) => team.id === teamId)?.shortName ?? teamId;
+}
+
+function getMatchups(deliveries: readonly CanonicalDelivery[], innings: number) {
+  const map = new Map<string, { batter: string; bowler: string; runs: number; balls: number; wickets: number }>();
+  for (const delivery of deliveries.filter((ball) => ball.innings === innings)) {
+    const key = `${delivery.striker}:${delivery.bowler}`;
+    const matchup = map.get(key) ?? {
+      batter: delivery.striker,
+      bowler: delivery.bowler,
+      runs: 0,
+      balls: 0,
+      wickets: 0,
+    };
+    matchup.runs += delivery.runsOffBat;
+    if (delivery.isLegal) matchup.balls += 1;
+    if (delivery.wicket?.dismissedPlayer === delivery.striker) matchup.wickets += 1;
+    map.set(key, matchup);
+  }
+  return [...map.values()].sort((a, b) => b.balls - a.balls).slice(0, 5);
 }
 
 function InningsCard({ innings, snapshot }: { innings: InningsSnapshot; snapshot: MatchSnapshot }) {
@@ -88,6 +107,11 @@ function InningsCard({ innings, snapshot }: { innings: InningsSnapshot; snapshot
               <th className="py-1.5 text-right font-semibold">R</th>
               <th className="py-1.5 text-right font-semibold">W</th>
               <th className="py-1.5 text-right font-semibold">Econ</th>
+              <th className="py-1.5 text-right font-semibold">0s</th>
+              <th className="py-1.5 text-right font-semibold">4s</th>
+              <th className="py-1.5 text-right font-semibold">6s</th>
+              <th className="py-1.5 text-right font-semibold">WD</th>
+              <th className="py-1.5 text-right font-semibold">NB</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -99,6 +123,11 @@ function InningsCard({ innings, snapshot }: { innings: InningsSnapshot; snapshot
                 <td className="py-1.5 text-right text-slate-600">{bowler.runs}</td>
                 <td className="py-1.5 text-right font-bold">{bowler.wickets}</td>
                 <td className="py-1.5 text-right text-slate-600">{bowler.economy.toFixed(2)}</td>
+                <td className="py-1.5 text-right text-slate-600">{bowler.dotBalls}</td>
+                <td className="py-1.5 text-right text-slate-600">{bowler.fours}</td>
+                <td className="py-1.5 text-right text-slate-600">{bowler.sixes}</td>
+                <td className="py-1.5 text-right text-slate-600">{bowler.wides}</td>
+                <td className="py-1.5 text-right text-slate-600">{bowler.noBalls}</td>
               </tr>
             ))}
           </tbody>
@@ -113,6 +142,39 @@ function InningsCard({ innings, snapshot }: { innings: InningsSnapshot; snapshot
             .join(" · ")}
         </p>
       )}
+
+      {innings.partnerships.length > 0 && (
+        <div className="mt-4">
+          <h4 className="text-[11px] font-bold tracking-wide text-slate-500 uppercase">Partnerships</h4>
+          <div className="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            {innings.partnerships.slice(-6).map((partnership, index) => (
+              <div key={`${partnership.batterOne}-${partnership.batterTwo}-${index}`} className="rounded-xl bg-slate-50 px-3 py-2 text-[11px]">
+                <p className="font-semibold text-slate-800">
+                  {partnership.batterOne} + {partnership.batterTwo}
+                </p>
+                <p className="mt-0.5 text-slate-500 tabular-nums">
+                  {partnership.runs} runs · {partnership.balls} balls
+                  {partnership.wicketNumber ? ` · ended at wicket ${partnership.wicketNumber}` : " · current"}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="mt-4">
+        <h4 className="text-[11px] font-bold tracking-wide text-slate-500 uppercase">Head-to-head matchups</h4>
+        <div className="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+          {getMatchups(snapshot.deliveries, innings.innings).map((matchup) => (
+            <div key={`${matchup.batter}-${matchup.bowler}`} className="rounded-xl bg-slate-50 px-3 py-2 text-[11px]">
+              <p className="font-semibold text-slate-800">{matchup.batter} vs {matchup.bowler}</p>
+              <p className="mt-0.5 text-slate-500 tabular-nums">
+                {matchup.runs} runs · {matchup.balls} balls · {matchup.wickets} wicket{matchup.wickets === 1 ? "" : "s"}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
     </section>
   );
 }
@@ -151,6 +213,45 @@ export function ScorecardView({ snapshot }: ScorecardViewProps) {
         snapshot.innings.map((innings) => (
           <InningsCard key={innings.innings} innings={innings} snapshot={snapshot} />
         ))
+      )}
+
+      {snapshot.events.length > 0 && (
+        <section className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-slate-200/80">
+          <h3 className="text-[11px] font-bold tracking-wide text-slate-500 uppercase">Match events</h3>
+          <div className="mt-2 space-y-1.5">
+            {snapshot.events.slice(-12).map((event) => (
+              <div key={event.id} className="flex gap-2 rounded-lg bg-slate-50 px-3 py-2 text-[11px]">
+                <span className="w-12 shrink-0 font-bold text-pitch-700 tabular-nums">{event.overLabel}</span>
+                <span className="text-slate-600">{event.description}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {Object.entries(snapshot.metadata.squads).length > 0 && (
+        <section className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-slate-200/80">
+          <h3 className="text-[11px] font-bold tracking-wide text-slate-500 uppercase">Squads & impact players</h3>
+          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {Object.entries(snapshot.metadata.squads).map(([teamId, squad]) => (
+              <div key={teamId} className="rounded-xl bg-slate-50 p-3">
+                <p className="text-xs font-bold text-slate-900">{teamName(snapshot, teamId)}</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                  {squad.map((player) => player.name).join(" · ")}
+                </p>
+              </div>
+            ))}
+          </div>
+          {snapshot.metadata.impactPlayers.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {snapshot.metadata.impactPlayers.map((entry) => (
+                <span key={`${entry.teamId}-${entry.playerIn}`} className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-semibold text-emerald-800">
+                  Impact: {entry.playerIn} in · {entry.playerOut} out
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
       )}
     </div>
   );

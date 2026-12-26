@@ -8,6 +8,7 @@ import type {
   ImpactPlayerEntry,
   InningsExtras,
   InningsSnapshot,
+  Partnership,
   RunRateChaseMetrics,
   SquadPlayer,
 } from "../types/cricket";
@@ -32,6 +33,8 @@ interface MutableBowler {
   dotBalls: number;
   wides: number;
   noBalls: number;
+  fours: number;
+  sixes: number;
   overRuns: number;
   overBalls: number;
   maidens: number;
@@ -112,11 +115,14 @@ export class InningsLedger {
   private readonly bowlers = new Map<string, MutableBowler>();
   private readonly battingOrder: string[] = [];
   private readonly fallOfWickets: FallOfWicket[] = [];
+  private readonly partnerships: Partnership[] = [];
   private readonly handednessByPlayer: Record<string, "RHB" | "LHB">;
   private readonly impactSet: Set<string>;
   private readonly battingLineup: readonly string[];
   private partnershipRuns = 0;
   private partnershipBalls = 0;
+  private partnershipBatterOne: string | null = null;
+  private partnershipBatterTwo: string | null = null;
 
   constructor(options: {
     innings: number;
@@ -177,6 +183,8 @@ export class InningsLedger {
         dotBalls: 0,
         wides: 0,
         noBalls: 0,
+        fours: 0,
+        sixes: 0,
         overRuns: 0,
         overBalls: 0,
         maidens: 0,
@@ -202,6 +210,8 @@ export class InningsLedger {
     if (this.striker === null) {
       this.striker = delivery.striker;
       this.nonStriker = delivery.nonStriker;
+      this.partnershipBatterOne = delivery.striker;
+      this.partnershipBatterTwo = delivery.nonStriker;
     }
     this.currentBowler = delivery.bowler;
 
@@ -233,6 +243,8 @@ export class InningsLedger {
     bowler.runs += chargedToBowler;
     bowler.wides += delivery.extras.wides;
     bowler.noBalls += delivery.extras.noBalls;
+    if (delivery.runsOffBat === 4) bowler.fours += 1;
+    if (delivery.runsOffBat === 6) bowler.sixes += 1;
 
     if (isLegal) {
       this.legalBalls += 1;
@@ -274,6 +286,14 @@ export class InningsLedger {
         partnershipRuns: this.partnershipRuns,
         partnershipBalls: this.partnershipBalls,
       });
+      this.partnerships.push({
+        batterOne: this.partnershipBatterOne ?? dismissedName,
+        batterTwo: this.partnershipBatterTwo ?? delivery.nonStriker,
+        runs: this.partnershipRuns,
+        balls: this.partnershipBalls,
+        wicketNumber: this.wickets,
+        endedBy: dismissedName,
+      });
       this.partnershipRuns = 0;
       this.partnershipBalls = 0;
 
@@ -288,6 +308,8 @@ export class InningsLedger {
       } else {
         this.nonStriker = incoming;
       }
+      this.partnershipBatterOne = this.striker;
+      this.partnershipBatterTwo = this.nonStriker;
     }
 
     if (isLegal && this.legalBalls % 6 === 0) {
@@ -329,9 +351,22 @@ export class InningsLedger {
         dotBalls: bowler.dotBalls,
         wides: bowler.wides,
         noBalls: bowler.noBalls,
+        fours: bowler.fours,
+        sixes: bowler.sixes,
       }));
 
     const inningsExtras: InningsExtras = { ...this.extras };
+    const partnerships = this.partnerships.slice();
+    if (this.striker && this.nonStriker) {
+      partnerships.push({
+        batterOne: this.striker,
+        batterTwo: this.nonStriker,
+        runs: this.partnershipRuns,
+        balls: this.partnershipBalls,
+        wicketNumber: null,
+        endedBy: null,
+      });
+    }
 
     return {
       innings: this.innings,
@@ -346,6 +381,7 @@ export class InningsLedger {
       batting,
       bowling,
       fallOfWickets: this.fallOfWickets.slice(),
+      partnerships,
       striker: this.striker,
       nonStriker: this.nonStriker,
       currentBowler: this.currentBowler,

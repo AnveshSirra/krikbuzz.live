@@ -265,3 +265,41 @@ The response includes `summary`, `source` (`"gemini"` or `"fallback"`), `scoreca
 When `GEMINI_API_KEY` is configured, `server/src/ai/inningsSummary.ts` sends the structured innings facts separately from the grounding instructions at `temperature: 0` through the M6 `callGeminiGenerateContent()` client, and accepts the AI text only if every numeric claim appears in the deterministic facts. Otherwise it returns the deterministic summary. No API keys or raw provider errors are logged.
 
 The web app exposes this via a mobile-first **Summary** screen (`web/src/components/InningsSummaryPanel.tsx`) with innings selection, manual refresh, debounced refresh on new live balls, loading, empty/no-balls, and error states.
+
+## Cricket engines and completed-match UI
+
+The repository includes the IPL 2025 Final (RCB vs PBKS) as a canonical, replayable match dataset. The web app uses the same `MatchSnapshot`, `CanonicalDelivery`, innings ledger, state machine, and analytics functions for live WebSocket deliveries and the completed replay:
+
+- The replay reconstructs RCB 190/9 and PBKS 184/7, RCB's 6-run win, Krunal Pandya's Player-of-the-Match award, required batter and bowler figures, extras, fall of wickets, events, and impact-player substitutions.
+- Live and completed views share CRR, RRR, target, runs required, and legal-balls remaining calculations.
+- Scorecards include batting R/B/4s/6s/SR/dismissal rows, bowling O/M/R/W/Econ/0s/4s/6s/WD/NB rows, extras, fall-of-wickets, partnerships, matchups, match events, and squad/impact-player separation.
+- The navigation shell has a minimal "Krikbuzz" top bar and synchronized side/bottom navigation buttons for Live Match, Completed Matches, IPL 2025 Final, Scorecard, Analytics, Chat & Predictions, and Ask.
+- Analytics include a scoring-breakdown donut, over-by-over Manhattan chart, phase table, top-performer lists, wagon wheel, pitch map, pitch-length and handedness legends, and deterministic spatial fallbacks keyed to delivery sequence.
+- Replay controls support play/pause, 0.5x/1x/2x/4x speed, reset, end, stepping, and seeking.
+
+### Engineering and fallback rules
+
+- Non-UI logic remains in `web/src/engines`, `web/src/data`, and `web/src/types`; React components consume snapshots and analytics outputs only.
+- State-machine innings and scorecard calculations guard against zero legal balls and avoid division by zero in run-rate/economy/percentage calculations.
+- Live WebSocket subscriptions are retained when navigating between match modes or replay controls. Delivery arrays are replayed from canonical sequences and are not appended to live state.
+- Spatial and wagon-wheel values use real values when supplied and deterministic, delivery-sequence-based fallbacks otherwise.
+- Gemini commentary and AI answer failures—including HTTP 429 quota/rate-limit responses—preserve deterministic fallback commentary or grounded deterministic answers without exposing raw provider errors.
+
+### Baseline and verification
+
+The shared cricket engine baseline is recorded in Git commit `0b07e1c` (`feat: add cricket engines, replay support, and passing unit tests`). The subsequent UI/chart rollout builds on that baseline.
+
+Verification commands:
+
+```powershell
+npm --prefix web run build
+npm --prefix server run build
+npm --prefix web test -- --run
+```
+
+Current verification:
+
+- Web production build: passes.
+- Server TypeScript build: passes.
+- Web Vitest suite: 3 test files, 16 tests, 0 failures.
+- Existing live WebSocket, auth, chat, predictions, innings summary, and fallback commentary functionality remains intact.
