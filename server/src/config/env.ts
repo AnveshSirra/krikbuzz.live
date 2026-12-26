@@ -63,6 +63,31 @@ export function getRedisUrl(): string | undefined {
   return value ? value : undefined;
 }
 
+export function getSimulatorIntervalMs(): number {
+  const raw = process.env.SIMULATOR_INTERVAL_MS?.trim();
+  if (!raw) {
+    return 4_000;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 500 || value > 300_000) {
+    throw new Error("SIMULATOR_INTERVAL_MS must be an integer between 500 and 300000.");
+  }
+  return value;
+}
+
+export function isSimulatorEnabled(): boolean {
+  const raw = process.env.SIMULATOR_ENABLED?.trim().toLowerCase();
+  if (!raw) {
+    return true;
+  }
+  return raw !== "false" && raw !== "0" && raw !== "off";
+}
+
+export function shouldResetDemoOnStart(): boolean {
+  const raw = process.env.SIMULATOR_RESET_DEMO_ON_START?.trim().toLowerCase();
+  return raw === "true" || raw === "1" || raw === "on";
+}
+
 export function assertRuntimeConfig(): void {
   getDatabaseUrl();
   getJwtSecret();

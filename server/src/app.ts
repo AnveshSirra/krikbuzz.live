@@ -1,6 +1,9 @@
 ﻿import express, {
   type ErrorRequestHandler,
   type Express,
+  type NextFunction,
+  type Request,
+  type Response,
 } from "express";
 import authRouter from "./routes/auth.js";
 import type { ChatModerator } from "./chat/moderation.js";
@@ -14,6 +17,33 @@ import {
 } from "./routes/matches.js";
 import { getErrorCode, getSafeErrorMessage, HttpError } from "./http/errors.js";
 
+const DEFAULT_ALLOWED_ORIGINS = [
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://localhost:5174",
+  "http://127.0.0.1:5174",
+];
+
+function getAllowedOrigins(): Set<string> {
+  const configured = (process.env.CORS_ORIGINS ?? process.env.WEB_ORIGIN ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+  return new Set([...DEFAULT_ALLOWED_ORIGINS, ...configured]);
+}
+
+function isAllowedOrigin(origin: string, allowedOrigins: Set<string>): boolean {
+  if (allowedOrigins.has(origin)) {
+    return true;
+  }
+  try {
+    const url = new URL(origin);
+    return url.hostname === "localhost" || url.hostname === "127.0.0.1";
+  } catch {
+    return false;
+  }
+}
+
 export function createApp(options: {
   simulateBall?: MatchSimulation;
   chatRateLimiter?: RateLimiter;
@@ -23,8 +53,26 @@ export function createApp(options: {
   inningsSummary?: InningsSummaryHandler;
 } = {}): Express {
   const app = express();
+  const allowedOrigins = getAllowedOrigins();
 
   app.disable("x-powered-by");
+  app.use((request: Request, response: Response, next: NextFunction) => {
+    const origin = request.header("origin");
+    if (origin && isAllowedOrigin(origin, allowedOrigins)) {
+      response.setHeader("Access-Control-Allow-Origin", origin);
+      response.setHeader("Vary", "Origin");
+      response.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
+      response.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+      response.setHeader("Access-Control-Max-Age", "86400");
+    }
+
+    if (request.method === "OPTIONS") {
+      response.status(204).end();
+      return;
+    }
+
+    next();
+  });
   app.use(express.json({ limit: "32kb" }));
 
   app.get("/api/health", (_request, response) => {

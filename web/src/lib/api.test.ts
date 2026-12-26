@@ -13,6 +13,7 @@ afterEach(() => {
 
 describe("web API helpers", () => {
   it("derives the HTTP API origin from the websocket URL", () => {
+    vi.stubEnv("VITE_API_BASE_URL", "");
     expect(resolveApiBaseUrl("wss://example.test/ws")).toBe("https://example.test");
     expect(resolveApiBaseUrl("ws://localhost:3001/ws")).toBe("http://localhost:3001");
   });
