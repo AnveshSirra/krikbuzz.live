@@ -34,6 +34,9 @@ export function CurrentOverStrip({
   return (
     <section
       aria-label={`Innings ${innings}, Over ${overNumber} deliveries`}
+      aria-live="polite"
+      aria-relevant="additions text"
+      aria-atomic="false"
       className="rounded-2xl bg-white p-3.5 shadow-xs ring-1 ring-slate-200/80"
     >
       <div className="mb-2.5 flex items-center justify-between gap-2">

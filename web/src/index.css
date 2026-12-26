@@ -18,6 +18,11 @@
     color: #0f172a;
     min-height: 100dvh;
   }
+
+  :focus-visible {
+    outline: 3px solid #047857;
+    outline-offset: 2px;
+  }
 }
 
 .tabular-nums {
@@ -48,7 +53,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-ball-enter {
-    animation: none;
+  .animate-ball-enter,
+  .animate-pulse,
+  .animate-spin {
+    animation: none !important;
   }
 }

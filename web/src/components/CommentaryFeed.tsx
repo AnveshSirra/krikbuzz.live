@@ -8,6 +8,7 @@ import type { BallDelivery, ConnectionStatus } from "../types/match";
 interface CommentaryFeedProps {
   deliveries: BallDelivery[];
   status: ConnectionStatus;
+  paused: boolean;
   matchId: string;
 }
 
@@ -36,13 +37,18 @@ function formatWicketType(raw: string): string {
 export function CommentaryFeed({
   deliveries,
   status,
+  paused,
   matchId,
 }: CommentaryFeedProps) {
   if (deliveries.length === 0) {
+    const waitingForConnection = status === "connecting" || status === "reconnecting";
     return (
-      <section className="rounded-2xl bg-white p-6 text-center shadow-xs ring-1 ring-slate-200/80">
+      <section
+        aria-live="polite"
+        className="rounded-2xl bg-white p-6 text-center shadow-xs ring-1 ring-slate-200/80"
+      >
         <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-emerald-50 text-emerald-700">
-          {status === "connecting" || status === "reconnecting" ? (
+          {waitingForConnection ? (
             <span className="h-4 w-4 animate-spin rounded-full border-2 border-emerald-600 border-t-transparent" />
           ) : (
             <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -52,21 +58,33 @@ export function CommentaryFeed({
           )}
         </div>
         <h2 className="text-sm font-semibold text-slate-900">
-          {status === "closed"
-            ? "Stream paused"
-            : "Waiting for live deliveries"}
+          {waitingForConnection
+            ? "Connecting to the live feed"
+            : paused
+              ? "Stream paused"
+              : status === "closed"
+                ? "Live feed unavailable"
+                : "No deliveries yet"}
         </h2>
         <p className="mt-1 text-xs text-slate-500">
-          {status === "closed"
-            ? "Tap Resume or Reconnect to stream ball-by-ball updates."
-            : `Connected to match "${matchId}". New balls will appear here newest-first.`}
+          {paused
+            ? "Resume the feed or reconnect to receive ball-by-ball updates."
+            : status === "closed"
+              ? "Reconnect to try the live feed again."
+              : `Connected to match "${matchId}". New balls will appear here newest-first.`}
         </p>
       </section>
     );
   }
 
   return (
-    <section aria-label="Ball-by-ball commentary" className="space-y-2.5">
+    <section
+      aria-label="Ball-by-ball commentary"
+      aria-live="polite"
+      aria-relevant="additions text"
+      aria-atomic="false"
+      className="space-y-2.5"
+    >
       <div className="flex items-center justify-between px-0.5">
         <h2 className="text-xs font-bold tracking-wide text-slate-600 uppercase">
           Ball-by-ball

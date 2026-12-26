@@ -73,7 +73,7 @@ export function MatchHeader({
     <header className="sticky top-0 z-30 border-b border-white/10 bg-pitch-900/95 text-white backdrop-blur-md shadow-md">
       <div className="mx-auto w-full max-w-2xl px-3.5 py-2.5 sm:px-5 lg:max-w-5xl">
         {/* Top row: Brand + matchId + WS status */}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-emerald-500/20 text-xs font-bold text-emerald-300 ring-1 ring-emerald-400/30">
               k
@@ -81,7 +81,7 @@ export function MatchHeader({
             <span className="truncate text-sm font-semibold tracking-tight text-white">
               krikbuzz<span className="text-emerald-400">.live</span>
             </span>
-            <span className="shrink-0 rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-emerald-100 ring-1 ring-white/10">
+            <span className="max-w-16 shrink-0 truncate rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-emerald-100 ring-1 ring-white/10 sm:max-w-none">
               {matchId}
             </span>
             {innings !== null && (
@@ -107,9 +107,14 @@ export function MatchHeader({
         </div>
 
         {/* Bottom row: Live score + overs + compact controls */}
-        <div className="mt-2 flex items-end justify-between gap-2">
+        <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
           <div className="flex min-w-0 items-baseline gap-2.5">
-            <div className="text-[28px] leading-none font-extrabold tracking-tight tabular-nums sm:text-3xl">
+            <div
+              aria-label={hasData ? `${runs} runs, ${wickets} wickets` : "Score loading"}
+              aria-live="polite"
+              aria-atomic="true"
+              className="text-[28px] leading-none font-extrabold tracking-tight tabular-nums sm:text-3xl"
+            >
               {hasData ? (
                 <>
                   {runs}
@@ -143,7 +148,7 @@ export function MatchHeader({
               <button
                 type="button"
                 onClick={onResume}
-                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-pitch-950 transition active:scale-[0.98] hover:bg-emerald-400 cursor-pointer"
+                className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-emerald-500 px-2.5 text-xs font-semibold text-pitch-950 transition active:scale-[0.98] hover:bg-emerald-400 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 aria-label="Resume live stream"
               >
                 <svg className="h-3 w-3" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -155,7 +160,7 @@ export function MatchHeader({
               <button
                 type="button"
                 onClick={onPause}
-                className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white ring-1 ring-white/15 transition active:scale-[0.98] hover:bg-white/15 cursor-pointer"
+                className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-white/10 px-2.5 text-xs font-semibold text-white ring-1 ring-white/15 transition active:scale-[0.98] hover:bg-white/15 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
                 aria-label="Pause live stream"
               >
                 <svg className="h-3 w-3" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -168,7 +173,7 @@ export function MatchHeader({
             <button
               type="button"
               onClick={onReconnect}
-              className="inline-flex items-center justify-center rounded-lg bg-white/10 p-1.5 text-emerald-100 ring-1 ring-white/15 transition active:scale-[0.98] hover:bg-white/15 cursor-pointer"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-white/10 p-1.5 text-emerald-100 ring-1 ring-white/15 transition active:scale-[0.98] hover:bg-white/15 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
               aria-label="Reconnect stream"
               title="Reconnect"
             >
