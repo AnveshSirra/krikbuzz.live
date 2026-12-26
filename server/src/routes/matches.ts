@@ -4,6 +4,11 @@ import {
   validateAskMatchQuestion,
   type AskMatchResult,
 } from "../ai/askMatch.js";
+import {
+  generateInningsSummary,
+  validateInningsParam,
+  type InningsSummaryResult,
+} from "../ai/inningsSummary.js";
 import { authenticate, optionalAuthenticate, requireRole } from "../auth/middleware.js";
 import { ChatRateLimiter, type RateLimiter } from "../chat/rateLimiter.js";
 import { pool } from "../db/pool.js";
@@ -57,10 +62,15 @@ export type MatchQuestionHandler = (
   matchIdentifier: string,
   question: string,
 ) => Promise<AskMatchResult>;
+export type InningsSummaryHandler = (
+  matchIdentifier: string,
+  innings?: number,
+) => Promise<InningsSummaryResult>;
 
 export interface MatchesRouterOptions {
   askMatch?: MatchQuestionHandler;
   askRateLimiter?: RateLimiter;
+  inningsSummary?: InningsSummaryHandler;
 }
 
 const matchStatuses = new Set(["scheduled", "live", "completed", "abandoned"]);
@@ -238,6 +248,7 @@ export function createMatchesRouter(
     maximumMessages: 10,
     windowMs: 60_000,
   });
+  const inningsSummary: InningsSummaryHandler = options.inningsSummary ?? generateInningsSummary;
 
   router.get("/matches", async (_request, response) => {
     const result = await pool.query<MatchRow>(
@@ -371,6 +382,12 @@ export function createMatchesRouter(
 
     const result = await askMatch(matchIdentifier, question);
     response.status(200).json({ answer: result.answer });
+  });
+
+  router.get("/matches/:id/innings-summary", async (request, response) => {
+    const matchIdentifier = getPathParam(request.params.id, "id");
+    const innings = validateInningsParam(request.query.innings);
+    response.status(200).json(await inningsSummary(matchIdentifier, innings));
   });
 
   router.get("/matches/:slug", async (request, response) => {

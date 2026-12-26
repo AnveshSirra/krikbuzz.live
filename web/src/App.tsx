@@ -4,6 +4,7 @@ import { AskMatchPanel } from "./components/AskMatchPanel";
 import { ChatPanel } from "./components/ChatPanel";
 import { CommentaryFeed } from "./components/CommentaryFeed";
 import { CurrentOverStrip } from "./components/CurrentOverStrip";
+import { InningsSummaryPanel } from "./components/InningsSummaryPanel";
 import { LeaderboardPanel } from "./components/LeaderboardPanel";
 import { MatchHeader } from "./components/MatchHeader";
 import { PredictionsPanel } from "./components/PredictionsPanel";
@@ -12,10 +13,11 @@ import { resolveApiBaseUrl, type AuthSession } from "./lib/api";
 import { resolveStreamConfig } from "./lib/streamConfig";
 import { getCurrentOverBalls } from "./lib/streamParser";
 
-type MatchScreen = "live" | "predictions" | "leaderboard" | "chat" | "ask";
+type MatchScreen = "live" | "summary" | "predictions" | "leaderboard" | "chat" | "ask";
 
 const SCREENS: { id: MatchScreen; label: string }[] = [
   { id: "live", label: "Live" },
+  { id: "summary", label: "Summary" },
   { id: "predictions", label: "Predict" },
   { id: "leaderboard", label: "Leaderboard" },
   { id: "chat", label: "Chat" },
@@ -130,6 +132,13 @@ export function App() {
               matchId={config.matchId}
             />
           </div>
+        )}
+        {activeScreen === "summary" && (
+          <InningsSummaryPanel
+            apiBaseUrl={apiBaseUrl}
+            matchId={config.matchId}
+            lastSeq={stream.lastSeq}
+          />
         )}
         {activeScreen === "predictions" && (
           <PredictionsPanel

@@ -255,3 +255,13 @@ $env:PORT='3002'; npm --prefix server run start   # terminal 2
 #   ws://localhost:3001/ws?matchId=demo
 #   ws://localhost:3002/ws?matchId=demo
 ```
+
+## G2: Grounded AI innings summary
+
+`GET /api/matches/:id/innings-summary` is public and accepts `"demo"` or a match UUID, with an optional `innings` query parameter (defaults to the match's current innings). Unknown matches or innings without recorded data return `404`; invalid `innings` values return `400`.
+
+The response includes `summary`, `source` (`"gemini"` or `"fallback"`), `scorecard`, `inningsOptions`, `hasDeliveries`, and `aggregates` (runs, wickets, overs, run rate, boundary/dot/extras counts, top scorer/bowler, wicket highlights, and recent key deliveries in sequence order). When no deliveries exist for an innings, the endpoint returns `200` with an explicit empty deterministic summary.
+
+When `GEMINI_API_KEY` is configured, `server/src/ai/inningsSummary.ts` sends the structured innings facts separately from the grounding instructions at `temperature: 0` through the M6 `callGeminiGenerateContent()` client, and accepts the AI text only if every numeric claim appears in the deterministic facts. Otherwise it returns the deterministic summary. No API keys or raw provider errors are logged.
+
+The web app exposes this via a mobile-first **Summary** screen (`web/src/components/InningsSummaryPanel.tsx`) with innings selection, manual refresh, debounced refresh on new live balls, loading, empty/no-balls, and error states.

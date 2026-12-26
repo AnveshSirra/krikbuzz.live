@@ -8,6 +8,7 @@ import type { RateLimiter } from "./chat/rateLimiter.js";
 import { createChatRouter } from "./routes/chat.js";
 import {
   createMatchesRouter,
+  type InningsSummaryHandler,
   type MatchQuestionHandler,
   type MatchSimulation,
 } from "./routes/matches.js";
@@ -19,6 +20,7 @@ export function createApp(options: {
   moderateChatMessage?: ChatModerator;
   askMatch?: MatchQuestionHandler;
   askRateLimiter?: RateLimiter;
+  inningsSummary?: InningsSummaryHandler;
 } = {}): Express {
   const app = express();
 
@@ -34,6 +36,7 @@ export function createApp(options: {
   app.use("/api", createMatchesRouter(options.simulateBall, {
     askMatch: options.askMatch,
     askRateLimiter: options.askRateLimiter,
+    inningsSummary: options.inningsSummary,
   }));
   app.use((_request, response) => {
     response.status(404).json({ error: "Not found." });

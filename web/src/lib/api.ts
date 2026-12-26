@@ -99,6 +99,82 @@ export async function requestJson<T>(
   return payload as T;
 }
 
+export interface InningsSummaryHighlight {
+  seq: number;
+  overBall: string;
+  striker: string | null;
+  bowler: string | null;
+  runs: number;
+  runsOffBat: number;
+  extras: number;
+  isLegal: boolean;
+  wicketType: string | null;
+  dismissedPlayer: string | null;
+  commentary: string | null;
+}
+
+export interface InningsSummaryWicket {
+  seq: number;
+  overBall: string;
+  dismissedPlayer: string | null;
+  wicketType: string;
+  bowler: string | null;
+}
+
+export interface InningsSummaryAggregates {
+  innings: number;
+  deliveryCount: number;
+  legalBalls: number;
+  runs: number;
+  wickets: number;
+  extras: number;
+  fours: number;
+  sixes: number;
+  dotBalls: number;
+  runRate: number;
+  overs: string;
+  topScorer: { player: string; runs: number; ballsFaced: number } | null;
+  topBowler: { player: string; wickets: number; runsConceded: number; overs: string } | null;
+  wicketsList: InningsSummaryWicket[];
+  keyDeliveries: InningsSummaryHighlight[];
+}
+
+export interface InningsSummaryResponse {
+  matchId: string;
+  innings: number;
+  inningsOptions: number[];
+  hasDeliveries: boolean;
+  summary: string;
+  source: "gemini" | "fallback";
+  scorecard: {
+    runs: number;
+    wickets: number;
+    legalBalls: number;
+    overs: string;
+    runRate: number;
+  };
+  aggregates: InningsSummaryAggregates;
+}
+
+export interface GetInningsSummaryOptions {
+  innings?: number;
+  signal?: AbortSignal;
+}
+
+export async function getInningsSummary(
+  apiBaseUrl: string,
+  matchId: string,
+  options: GetInningsSummaryOptions = {},
+): Promise<InningsSummaryResponse> {
+  const inningsQuery =
+    options.innings === undefined ? "" : `?innings=${encodeURIComponent(String(options.innings))}`;
+  return requestJson<InningsSummaryResponse>(
+    apiBaseUrl,
+    `/api/matches/${encodeURIComponent(matchId)}/innings-summary${inningsQuery}`,
+    { signal: options.signal },
+  );
+}
+
 export function getUserFacingError(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 422) {
