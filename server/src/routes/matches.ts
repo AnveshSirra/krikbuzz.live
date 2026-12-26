@@ -1,11 +1,11 @@
-import { Router } from "express";
+﻿import { Router } from "express";
 import {
   answerMatchQuestion,
   validateAskMatchQuestion,
   type AskMatchResult,
 } from "../ai/askMatch.js";
 import { authenticate, optionalAuthenticate, requireRole } from "../auth/middleware.js";
-import { ChatRateLimiter } from "../chat/rateLimiter.js";
+import { ChatRateLimiter, type RateLimiter } from "../chat/rateLimiter.js";
 import { pool } from "../db/pool.js";
 import { insertAdminDelivery } from "../db/adminDelivery.js";
 import { HttpError } from "../http/errors.js";
@@ -60,7 +60,7 @@ export type MatchQuestionHandler = (
 
 export interface MatchesRouterOptions {
   askMatch?: MatchQuestionHandler;
-  askRateLimiter?: ChatRateLimiter;
+  askRateLimiter?: RateLimiter;
 }
 
 const matchStatuses = new Set(["scheduled", "live", "completed", "abandoned"]);
@@ -362,7 +362,7 @@ export function createMatchesRouter(
     const clientKey = request.authUser
       ? `user:${request.authUser.id}`
       : `ip:${request.ip || request.socket.remoteAddress || "unknown"}`;
-    const rateLimit = askRateLimiter.consume(clientKey, "ask");
+    const rateLimit = await askRateLimiter.consume(clientKey, "ask");
     if (!rateLimit.allowed) {
       response.set("Retry-After", String(Math.max(1, Math.ceil(rateLimit.retryAfterMs / 1_000))));
       response.status(429).json({ error: "Too many questions. Please slow down." });
@@ -501,3 +501,4 @@ export function createMatchesRouter(
 
   return router;
 }
+

@@ -23,5 +23,7 @@ export function getErrorCode(error: unknown): string | undefined {
 
 export function getSafeErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : "Unknown error";
-  return message.replace(/postgres(?:ql)?:\/\/\S+/gi, "[connection string redacted]");
+  return message
+    .replace(/postgres(?:ql)?:\/\/\S+/gi, "[connection string redacted]")
+    .replace(/redis(?:s)?:\/\/\S+/gi, "[connection string redacted]");
 }

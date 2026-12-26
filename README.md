@@ -235,3 +235,23 @@ For PowerShell, replace the rate-limit loop with:
   }
 }
 ```
+## G1: Optional Redis scaling (multi-instance safe)
+
+`REDIS_URL` is optional. When unset/empty, the server uses the existing in-memory realtime fan-out and in-memory chat/ask rate limiters (no behavior change, safe for local dev and tests). When set, the server enables:
+
+- Redis pub/sub for cross-instance WebSocket fan-out of `ball`, `commentary`, `leaderboard`, and chat events on match-scoped channels (`krikbuzz:match:<matchId>`). Each instance subscribes per active match and ignores its own origin id to prevent duplicate local delivery while still fanning out to local WebSocket clients.
+- Redis-backed distributed rate limiting (atomic `INCR` + `PEXPIRE` Lua script) for chat (`POST /matches/:id/chat`) and Ask-the-Match (`POST /matches/:id/ask`) with the same 429 contract/headers. On Redis errors the limiter falls back to in-memory limiting.
+- Graceful degradation/cleanup: Redis client errors are logged without secrets/URLs, and connections are closed on shutdown.
+
+```powershell
+# in-memory mode (default)
+npm --prefix server run dev
+
+# Redis mode (two instances; requires local Redis)
+$env:REDIS_URL = 'redis://127.0.0.1:6379'
+$env:PORT='3001'; npm --prefix server run start   # terminal 1
+$env:PORT='3002'; npm --prefix server run start   # terminal 2
+# connect ws clients to different instances:
+#   ws://localhost:3001/ws?matchId=demo
+#   ws://localhost:3002/ws?matchId=demo
+```

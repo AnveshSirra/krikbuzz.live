@@ -1,10 +1,10 @@
-import express, {
+﻿import express, {
   type ErrorRequestHandler,
   type Express,
 } from "express";
 import authRouter from "./routes/auth.js";
 import type { ChatModerator } from "./chat/moderation.js";
-import { ChatRateLimiter } from "./chat/rateLimiter.js";
+import type { RateLimiter } from "./chat/rateLimiter.js";
 import { createChatRouter } from "./routes/chat.js";
 import {
   createMatchesRouter,
@@ -15,10 +15,10 @@ import { getErrorCode, getSafeErrorMessage, HttpError } from "./http/errors.js";
 
 export function createApp(options: {
   simulateBall?: MatchSimulation;
-  chatRateLimiter?: ChatRateLimiter;
+  chatRateLimiter?: RateLimiter;
   moderateChatMessage?: ChatModerator;
   askMatch?: MatchQuestionHandler;
-  askRateLimiter?: ChatRateLimiter;
+  askRateLimiter?: RateLimiter;
 } = {}): Express {
   const app = express();
 
@@ -83,3 +83,5 @@ export function createApp(options: {
 
   return app;
 }
+
+

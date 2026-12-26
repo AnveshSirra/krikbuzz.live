@@ -1,5 +1,6 @@
-import type { Scorecard } from "../scorecard.js";
+﻿import type { Scorecard } from "../scorecard.js";
 import { getErrorCode, getSafeErrorMessage } from "../http/errors.js";
+import { getRealtimeTransport } from "./redisTransport.js";
 
 export interface PersistedBall {
   id: string;
@@ -62,6 +63,75 @@ export interface CommentaryUpdate {
 }
 type CommentaryListener = (matchId: string, publicMatchId: string, update: CommentaryUpdate) => void;
 const commentaryListeners = new Set<CommentaryListener>();
+const subscribedMatchChannels = new Set<string>();
+const transportUnsubscribers = new Map<string, () => void>();
+
+function channelForMatch(matchId: string): string {
+  return matchId.toLowerCase();
+}
+
+export function ensureMatchEventSubscription(matchId: string): void {
+  const channel = channelForMatch(matchId);
+  if (subscribedMatchChannels.has(channel)) return;
+  const transport = getRealtimeTransport();
+  if (!transport.enabled) return;
+  subscribedMatchChannels.add(channel);
+  const unsubs = [
+    transport.subscribe<CommittedBall>(channel, "ball", (ball) => {
+      emitCommittedBall(ball);
+    }),
+    transport.subscribe<{ matchId: string; publicMatchId: string; update: LeaderboardUpdate }>(
+      channel,
+      "leaderboard",
+      (message) => emitLeaderboard(message.matchId, message.publicMatchId, message.update),
+    ),
+    transport.subscribe<{ matchId: string; publicMatchId: string; update: CommentaryUpdate }>(
+      channel,
+      "commentary",
+      (message) => emitCommentary(message.matchId, message.publicMatchId, message.update),
+    ),
+  ];
+  transportUnsubscribers.set(channel, () => unsubs.forEach((u) => u()));
+}
+
+function emitCommittedBall(ball: CommittedBall): void {
+  for (const listener of listeners) {
+    try {
+      listener(ball);
+    } catch (error) {
+      console.error("Failed to publish a committed ball to a listener.", {
+        code: getErrorCode(error) ?? "unknown",
+        message: getSafeErrorMessage(error),
+      });
+    }
+  }
+}
+
+function emitLeaderboard(matchId: string, publicMatchId: string, update: LeaderboardUpdate): void {
+  for (const listener of leaderboardListeners) {
+    try {
+      listener(matchId, publicMatchId, update);
+    } catch (error) {
+      console.error("Failed to publish a leaderboard update.", {
+        code: getErrorCode(error) ?? "unknown",
+        message: getSafeErrorMessage(error),
+      });
+    }
+  }
+}
+
+function emitCommentary(matchId: string, publicMatchId: string, update: CommentaryUpdate): void {
+  for (const listener of commentaryListeners) {
+    try {
+      listener(matchId, publicMatchId, update);
+    } catch (error) {
+      console.error("Failed to publish a commentary update.", {
+        code: getErrorCode(error) ?? "unknown",
+        message: getSafeErrorMessage(error),
+      });
+    }
+  }
+}
 
 export function serializeBallEvent(ball: PersistedBall, scorecard: Scorecard): BallEvent {
   const createdAt = ball.created_at instanceof Date
@@ -100,15 +170,11 @@ export function publishCommittedBall(
     event,
   };
 
-  for (const listener of listeners) {
-    try {
-      listener(committedBall);
-    } catch (error) {
-      console.error("Failed to publish a committed ball to a listener.", {
-        code: getErrorCode(error) ?? "unknown",
-        message: getSafeErrorMessage(error),
-      });
-    }
+  emitCommittedBall(committedBall);
+  const transport = getRealtimeTransport();
+  if (transport.enabled) {
+    ensureMatchEventSubscription(matchId);
+    transport.publish(channelForMatch(matchId), "ball", committedBall);
   }
 }
 
@@ -123,15 +189,11 @@ export function publishLeaderboardUpdate(
   leaderboard: unknown[],
 ): void {
   const update: LeaderboardUpdate = { type: "leaderboard", leaderboard };
-  for (const listener of leaderboardListeners) {
-    try {
-      listener(matchId, publicMatchId, update);
-    } catch (error) {
-      console.error("Failed to publish a leaderboard update.", {
-        code: getErrorCode(error) ?? "unknown",
-        message: getSafeErrorMessage(error),
-      });
-    }
+  emitLeaderboard(matchId, publicMatchId, update);
+  const transport = getRealtimeTransport();
+  if (transport.enabled) {
+    ensureMatchEventSubscription(matchId);
+    transport.publish(channelForMatch(matchId), "leaderboard", { matchId, publicMatchId, update });
   }
 }
 
@@ -152,19 +214,23 @@ export function publishCommentaryUpdate(
     id: update.id,
     commentary: update.commentary,
   };
-  for (const listener of commentaryListeners) {
-    try {
-      listener(matchId, publicMatchId, payload);
-    } catch (error) {
-      console.error("Failed to publish a commentary update.", {
-        code: getErrorCode(error) ?? "unknown",
-        message: getSafeErrorMessage(error),
-      });
-    }
+  emitCommentary(matchId, publicMatchId, payload);
+  const transport = getRealtimeTransport();
+  if (transport.enabled) {
+    ensureMatchEventSubscription(matchId);
+    transport.publish(channelForMatch(matchId), "commentary", { matchId, publicMatchId, update: payload });
   }
 }
 
 export function subscribeToCommentaryUpdates(listener: CommentaryListener): () => void {
   commentaryListeners.add(listener);
   return () => commentaryListeners.delete(listener);
+}
+
+export function resetMatchEventTransportState(): void {
+  for (const unsubscribe of transportUnsubscribers.values()) {
+    unsubscribe();
+  }
+  transportUnsubscribers.clear();
+  subscribedMatchChannels.clear();
 }

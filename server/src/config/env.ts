@@ -1,4 +1,4 @@
-import dotenv from "dotenv";
+﻿import dotenv from "dotenv";
 import { fileURLToPath } from "node:url";
 
 const envPath = fileURLToPath(new URL("../../../.env", import.meta.url));
@@ -56,6 +56,11 @@ export function getGeminiApiKey(): string | undefined {
 export function getGeminiModel(): string {
   const value = process.env.GEMINI_MODEL?.trim();
   return value ? value : DEFAULT_GEMINI_MODEL;
+}
+
+export function getRedisUrl(): string | undefined {
+  const value = process.env.REDIS_URL?.trim();
+  return value ? value : undefined;
 }
 
 export function assertRuntimeConfig(): void {

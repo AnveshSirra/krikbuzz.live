@@ -4,6 +4,7 @@ import { getErrorCode, getSafeErrorMessage } from "../http/errors.js";
 import { parseSince } from "../http/sequence.js";
 import { loadMatchReplay } from "./replay.js";
 import { subscribeToChatEvents, type ChatEvent } from "./chatPublisher.js";
+import { ensureMatchRealtimeSubscriptions } from "./subscriptions.js";
 import {
   subscribeToCommentaryUpdates,
   subscribeToCommittedBalls,
@@ -184,6 +185,8 @@ export class WebSocketHub {
       alive: true,
     };
 
+    // Subscribe before buffering starts so cross-instance events during replay are captured.
+    ensureMatchRealtimeSubscriptions(channelKey);
     this.addClient(state);
     socket.on("pong", () => {
       state.alive = true;
@@ -196,8 +199,15 @@ export class WebSocketHub {
 
     const match = await loadMatchReplay(channelKey, since);
     if (!match) {
+      this.removeClient(state);
       socket.close(1008, "Unknown match");
       return;
+    }
+
+    // Also subscribe by canonical match UUID for cross-instance delivery.
+    ensureMatchRealtimeSubscriptions(match.matchId);
+    if (match.slug === "demo") {
+      ensureMatchRealtimeSubscriptions("demo");
     }
 
     let replayBatch: BufferedBall[] = [];

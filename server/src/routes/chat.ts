@@ -7,7 +7,7 @@ import {
   moderateChatMessage,
   type ChatModerator,
 } from "../chat/moderation.js";
-import { ChatRateLimiter } from "../chat/rateLimiter.js";
+import { ChatRateLimiter, type RateLimiter } from "../chat/rateLimiter.js";
 import {
   publishChatDeleted,
   publishChatMessage,
@@ -137,7 +137,7 @@ function isModerator(role: string): boolean {
 }
 
 export function createChatRouter(
-  rateLimiter = new ChatRateLimiter(),
+  rateLimiter: RateLimiter = new ChatRateLimiter(),
   moderateMessage: ChatModerator = moderateChatMessage,
 ): Router {
   const router = Router();
@@ -205,7 +205,7 @@ export function createChatRouter(
     }
 
     // 1. Enforce rate limit before any moderation work.
-    const rateLimit = rateLimiter.consume(user.id, match.id);
+    const rateLimit = await rateLimiter.consume(user.id, match.id);
     if (!rateLimit.allowed) {
       response.set("Retry-After", String(Math.max(1, Math.ceil(rateLimit.retryAfterMs / 1_000))));
       response.status(429).json({ error: "Too many messages. Please slow down." });
@@ -314,3 +314,5 @@ export function createChatRouter(
 
   return router;
 }
+
+
