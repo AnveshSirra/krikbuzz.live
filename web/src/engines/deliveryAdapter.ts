@@ -197,6 +197,9 @@ export function fromBallDeliveries(
     .slice()
     .sort((a, b) => {
       if (a.innings !== b.innings) return a.innings - b.innings;
+      if (a.seq != null && b.seq != null && a.seq !== b.seq) {
+        return a.seq - b.seq;
+      }
       if (a.over_number !== b.over_number) return a.over_number - b.over_number;
       if (a.ball_in_over !== b.ball_in_over) return a.ball_in_over - b.ball_in_over;
       return (a.seq ?? 0) - (b.seq ?? 0);

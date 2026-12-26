@@ -173,6 +173,10 @@ export function parseStreamFrame(
 
   const type = typeof parsed.type === "string" ? parsed.type : undefined;
 
+  if (type === "replay:complete") {
+    return { kind: "replayComplete" };
+  }
+
   if (type === "commentary") {
     const commentary = asNonEmptyString(parsed.commentary);
     if (!commentary) {
@@ -359,6 +363,12 @@ export function getBallChipMeta(ball: BallDelivery): { label: string; tone: Ball
     } else if (commentaryLower.includes("no ball") || commentaryLower.includes("no-ball")) {
       prefix = "Nb";
       kind = "No ball";
+    } else if (commentaryLower.includes("leg bye") || commentaryLower.includes("leg-bye")) {
+      prefix = "Lb";
+      kind = "Leg bye";
+    } else if (commentaryLower.includes("bye")) {
+      prefix = "B";
+      kind = "Bye";
     }
     const label = totalRuns > 1 ? `${totalRuns}${prefix}` : prefix;
     return {

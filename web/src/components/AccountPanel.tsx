@@ -62,13 +62,13 @@ export function AccountPanel({
     <div className="relative shrink-0">
       {session ? (
         <div className="flex items-center gap-2">
-          <span className="hidden max-w-32 truncate text-sm font-medium text-emerald-50 sm:block">
+          <span className="hidden max-w-32 truncate text-sm font-semibold text-white/90 sm:block">
             {session.user.name}
           </span>
           <button
             type="button"
             onClick={onSignOut}
-            className="min-h-11 rounded-xl border border-white/20 px-3 text-sm font-semibold text-white transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
+            className="min-h-10 rounded-xl border border-white/20 px-3 text-sm font-semibold text-white transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
           >
             Sign out
           </button>
@@ -83,14 +83,14 @@ export function AccountPanel({
               setOpen((value) => !value);
               setError(null);
             }}
-            className="min-h-11 rounded-xl bg-emerald-400 px-3.5 text-sm font-bold text-pitch-950 transition hover:bg-emerald-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            className="min-h-10 rounded-xl bg-emerald-300 px-3.5 text-sm font-bold text-pitch-950 transition hover:bg-emerald-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
-            Sign in
+            Sign Up / Log In
           </button>
           {open && (
             <section
               id="account-panel"
-              aria-label={isSignup ? "Create an account" : "Sign in"}
+              aria-label={isSignup ? "Create an account" : "Log in"}
               className="absolute right-0 top-full z-50 mt-2 w-[min(22rem,calc(100vw-1.5rem))] rounded-2xl border border-slate-200 bg-white p-4 text-slate-900 shadow-xl"
             >
               <div className="mb-3 flex items-center justify-between gap-2">
@@ -154,7 +154,7 @@ export function AccountPanel({
                   disabled={pending}
                   className="min-h-11 w-full rounded-xl bg-pitch-800 px-4 text-sm font-bold text-white transition hover:bg-pitch-700 disabled:cursor-wait disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
                 >
-                  {pending ? "Please wait..." : isSignup ? "Create account" : "Sign in"}
+                  {pending ? "Please wait..." : isSignup ? "Create account" : "Log in"}
                 </button>
               </form>
               <button
@@ -165,7 +165,7 @@ export function AccountPanel({
                 }}
                 className="mt-3 min-h-11 w-full text-sm font-semibold text-emerald-800 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-emerald-700"
               >
-                {isSignup ? "Already have an account? Sign in" : "New here? Create an account"}
+                {isSignup ? "Already have an account? Log in" : "New here? Create an account"}
               </button>
             </section>
           )}

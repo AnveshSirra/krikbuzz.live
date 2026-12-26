@@ -13,9 +13,9 @@ interface CurrentOverStripProps {
 
 const CHIP_STYLES: Record<BallChipTone, string> = {
   dot: "bg-slate-200/80 text-slate-600 ring-slate-300/70",
-  run: "bg-white text-slate-900 ring-slate-300",
+  run: "bg-sky-50 text-sky-900 ring-sky-200",
   four: "bg-sky-600 text-white ring-sky-700/60 shadow-xs",
-  six: "bg-emerald-600 text-white ring-emerald-700/60 shadow-xs",
+  six: "bg-violet-600 text-white ring-violet-700/60 shadow-xs",
   extra: "bg-amber-50 text-amber-800 ring-amber-300",
   wicket: "bg-rose-600 text-white ring-rose-700/60 shadow-xs",
 };

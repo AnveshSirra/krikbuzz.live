@@ -82,11 +82,14 @@ function makeReplayRow(
   };
 }
 
-function openSocket(matchId: string, since?: string): Promise<Client> {
+function openSocket(matchId: string, since?: string, batchReplay = false): Promise<Client> {
   const url = new URL("/ws", baseUrl);
   url.searchParams.set("matchId", matchId);
   if (since !== undefined) {
     url.searchParams.set("since", since);
+  }
+  if (batchReplay) {
+    url.searchParams.set("batchReplay", "1");
   }
 
   return new Promise((resolve, reject) => {
@@ -150,6 +153,13 @@ afterEach(async () => {
 });
 
 describe("WebSocket live ball feed", () => {
+  it("signals replay completion only to clients requesting batched replay", async () => {
+    const client = await openSocket("demo", undefined, true);
+    await waitForMessages(client, 1);
+    expect(client.messages).toEqual([{ type: "replay:complete" }]);
+    client.socket.close();
+  });
+
   it("broadcasts chat messages and deletions to clients in the match room", async () => {
     const client = await openSocket("demo");
     const message = {

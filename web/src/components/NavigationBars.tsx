@@ -1,13 +1,13 @@
-import type { ReactNode } from "react";
-
 export type SectionId =
   | "live"
   | "completed"
   | "final"
   | "scorecard"
   | "analytics"
+  | "summary"
   | "chat"
-  | "ask";
+  | "ask"
+  | "standings";
 
 export type MatchMode = "live" | "completed";
 
@@ -25,8 +25,10 @@ export const MATCH_OPTIONS: readonly NavOption[] = [
 export const VIEW_OPTIONS: readonly NavOption[] = [
   { id: "scorecard", label: "Scorecard" },
   { id: "analytics", label: "Analytics" },
+  { id: "summary", label: "AI Match Summary" },
   { id: "chat", label: "Chat & Predictions" },
-  { id: "ask", label: "Ask" },
+  { id: "ask", label: "Ask Krikbuzz" },
+  { id: "standings", label: "Points / Standings" },
 ];
 
 export const NAV_OPTIONS: readonly NavOption[] = [...MATCH_OPTIONS, ...VIEW_OPTIONS];
@@ -35,7 +37,8 @@ interface NavigationBarsProps {
   section: SectionId;
   matchMode: MatchMode;
   onSelect: (option: SectionId) => void;
-  accountPanel?: ReactNode;
+  open?: boolean;
+  onClose?: () => void;
 }
 
 function buttonClass(active: boolean): string {
@@ -46,7 +49,7 @@ function buttonClass(active: boolean): string {
   }`;
 }
 
-export function SideBar({ section, matchMode, onSelect, accountPanel }: NavigationBarsProps) {
+export function SideBar({ section, matchMode, onSelect, open = false, onClose }: NavigationBarsProps) {
   const activeMatch =
     section === "live"
       ? "live"
@@ -59,8 +62,9 @@ export function SideBar({ section, matchMode, onSelect, accountPanel }: Navigati
             : "final";
 
   return (
-    <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
-      <nav aria-label="Primary navigation" className="flex-1 space-y-1 p-3">
+    <aside className={`${open ? "fixed inset-y-14 left-0 z-50 flex w-72 shadow-xl lg:relative lg:inset-auto lg:z-auto lg:w-64 lg:shadow-none" : "hidden"} shrink-0 flex-col border-r border-slate-200 bg-white`}>
+      <nav aria-label="Primary navigation" className="flex-1 space-y-1 overflow-y-auto p-3">
+        <p className="px-3 pb-2 pt-1 text-[10px] font-bold tracking-[0.16em] text-slate-400 uppercase">Match centre</p>
         {NAV_OPTIONS.map((option) => {
           const active =
             section === option.id ||
@@ -72,7 +76,10 @@ export function SideBar({ section, matchMode, onSelect, accountPanel }: Navigati
               key={option.id}
               aria-current={section === option.id ? "page" : undefined}
               aria-pressed={MATCH_OPTIONS.some((match) => match.id === option.id) ? active : undefined}
-              onClick={() => onSelect(option.id)}
+              onClick={() => {
+                onSelect(option.id);
+                onClose?.();
+              }}
               className={`w-full rounded-xl px-3 text-left ${buttonClass(active)}`}
             >
               {option.label}
@@ -80,7 +87,6 @@ export function SideBar({ section, matchMode, onSelect, accountPanel }: Navigati
           );
         })}
       </nav>
-      {accountPanel && <div className="border-t border-slate-200 p-3">{accountPanel}</div>}
     </aside>
   );
 }

@@ -144,10 +144,15 @@ export function InningsSummaryPanel({
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <h2 className="font-bold">Innings {result.innings}</h2>
               <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-                {result.source === "gemini" ? "AI recap" : "Scorecard recap"}
+                {result.source === "gemini" ? "AI recap" : "Scorecard fallback"}
               </span>
             </div>
             <p>{result.summary}</p>
+            {result.source === "fallback" && (
+              <p className="mt-2 text-xs text-emerald-800/75">
+                The AI recap is temporarily unavailable; this summary is grounded in the live scorecard.
+              </p>
+            )}
           </div>
 
           {aggregates && (

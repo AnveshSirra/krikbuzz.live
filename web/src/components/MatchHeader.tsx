@@ -20,7 +20,7 @@ const STATUS_META: Record<
   connecting: {
     label: "Connecting",
     dotClass: "bg-amber-400 animate-pulse",
-    pillClass: "bg-amber-500/15 text-amber-200 ring-amber-400/30",
+    pillClass: "bg-amber-300/15 text-amber-100 ring-amber-300/30",
   },
   live: {
     label: "Live",
@@ -30,7 +30,7 @@ const STATUS_META: Record<
   reconnecting: {
     label: "Reconnecting",
     dotClass: "bg-orange-400 animate-pulse",
-    pillClass: "bg-orange-500/15 text-orange-200 ring-orange-400/35",
+    pillClass: "bg-orange-300/15 text-orange-100 ring-orange-300/35",
   },
   closed: {
     label: "Closed",
@@ -70,18 +70,24 @@ export function MatchHeader({
   const innings = latestBall?.innings ?? scorecard?.innings ?? null;
 
   return (
-    <header className="sticky top-0 z-30 border-b border-white/10 bg-pitch-900/95 text-white backdrop-blur-md shadow-md">
-      <div className="mx-auto w-full max-w-2xl px-3.5 py-2.5 sm:px-5 lg:max-w-5xl">
-        {/* Top row: Brand + matchId + WS status */}
+    <header className="relative isolate overflow-hidden rounded-2xl bg-pitch-900 text-white shadow-lg shadow-pitch-900/10">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_80%_10%,rgba(52,122,91,.38),transparent_42%),linear-gradient(115deg,#0b1f1a_15%,#12332a_65%,#0b1f1a)]" />
+        <svg viewBox="0 0 360 200" className="absolute -right-7 -top-10 h-48 w-80 opacity-[0.12]" fill="none">
+          <circle cx="250" cy="48" r="105" stroke="#e8d7a8" strokeWidth="1" />
+          <circle cx="250" cy="48" r="82" stroke="#e8d7a8" strokeWidth="1" strokeDasharray="3 7" />
+          <path d="M225 -10c24 25 24 92 0 118m51-118c-24 25-24 92 0 118" stroke="#f8f4e9" strokeWidth="2" strokeDasharray="5 6" />
+          <path d="M0 154c66-22 136-22 204 0s108 22 156 0" stroke="#9bd1ae" strokeWidth="1" />
+          <path d="M0 170c66-22 136-22 204 0s108 22 156 0" stroke="#9bd1ae" strokeWidth="1" />
+        </svg>
+      </div>
+      <div className="relative z-10 mx-auto w-full max-w-2xl px-3.5 py-2.5 sm:px-5 lg:max-w-5xl">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-emerald-500/20 text-xs font-bold text-emerald-300 ring-1 ring-emerald-400/30">
-              k
+            <span className="truncate font-display text-xl font-bold tracking-wide text-white">
+              {matchId === "demo" ? "LIVE MATCH" : "MATCH CENTRE"}
             </span>
-            <span className="truncate text-sm font-semibold tracking-tight text-white">
-              krikbuzz<span className="text-emerald-400">.live</span>
-            </span>
-            <span className="max-w-16 shrink-0 truncate rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-emerald-100 ring-1 ring-white/10 sm:max-w-none">
+            <span className="max-w-28 shrink-0 truncate rounded-md bg-white/10 px-2 py-1 font-mono text-[10px] font-medium text-emerald-100 ring-1 ring-white/10 sm:max-w-none">
               {matchId}
             </span>
             {innings !== null && (
@@ -106,14 +112,13 @@ export function MatchHeader({
           </span>
         </div>
 
-        {/* Bottom row: Live score + overs + compact controls */}
         <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
           <div className="flex min-w-0 items-baseline gap-2.5">
             <div
               aria-label={hasData ? `${runs} runs, ${wickets} wickets` : "Score loading"}
               aria-live="polite"
               aria-atomic="true"
-              className="text-[28px] leading-none font-extrabold tracking-tight tabular-nums sm:text-3xl"
+              className="font-display text-[36px] leading-none font-bold tracking-tight tabular-nums sm:text-4xl"
             >
               {hasData ? (
                 <>
@@ -148,7 +153,7 @@ export function MatchHeader({
               <button
                 type="button"
                 onClick={onResume}
-                className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-emerald-500 px-2.5 text-xs font-semibold text-pitch-950 transition active:scale-[0.98] hover:bg-emerald-400 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                className="inline-flex min-h-10 items-center gap-1 rounded-xl bg-emerald-300 px-3 text-xs font-bold text-pitch-950 transition active:scale-[0.98] hover:bg-emerald-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 aria-label="Resume live stream"
               >
                 <svg className="h-3 w-3" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -160,7 +165,7 @@ export function MatchHeader({
               <button
                 type="button"
                 onClick={onPause}
-                className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-white/10 px-2.5 text-xs font-semibold text-white ring-1 ring-white/15 transition active:scale-[0.98] hover:bg-white/15 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
+                className="inline-flex min-h-10 items-center gap-1 rounded-xl bg-white/10 px-3 text-xs font-semibold text-white ring-1 ring-white/15 transition active:scale-[0.98] hover:bg-white/15 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
                 aria-label="Pause live stream"
               >
                 <svg className="h-3 w-3" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -173,7 +178,7 @@ export function MatchHeader({
             <button
               type="button"
               onClick={onReconnect}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-white/10 p-1.5 text-emerald-100 ring-1 ring-white/15 transition active:scale-[0.98] hover:bg-white/15 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
+              className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-xl bg-white/10 p-1.5 text-emerald-100 ring-1 ring-white/15 transition active:scale-[0.98] hover:bg-white/15 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
               aria-label="Reconnect stream"
               title="Reconnect"
             >

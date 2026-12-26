@@ -42,6 +42,7 @@ export type ParsedStreamEvent =
   | { kind: "ball"; ball: BallDelivery; scorecard: Scorecard | null }
   | { kind: "commentary"; patch: CommentaryPatch }
   | { kind: "scorecard"; scorecard: Scorecard; matchId: string | null }
+  | { kind: "replayComplete" }
   | { kind: "ignored" };
 
 export interface StreamConfig {

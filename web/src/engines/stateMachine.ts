@@ -34,21 +34,31 @@ export interface DeliveryMachineState {
   events: MatchEvent[];
 }
 
+export interface ReplayOptions {
+  initialInnings?: number;
+}
+
 export class DeliveryStateMachine {
   readonly metadata: MatchMetadata;
+  private readonly initialInnings: number;
   private ledgers = new Map<number, InningsLedger>();
   private readonly eventLog: MatchEventLog;
   private readonly deliveries: CanonicalDelivery[] = [];
-  private activeInnings = 1;
+  private activeInnings: number;
   private firstInningsRuns: number | null = null;
   private target: number | null = null;
   private matchCompleted = false;
   private lastResultSummary = "";
 
-  constructor(metadata: MatchMetadata) {
+  constructor(metadata: MatchMetadata, initialInnings = 1) {
+    if (!Number.isInteger(initialInnings) || initialInnings < 1) {
+      throw new Error("Initial innings must be a positive integer.");
+    }
     this.metadata = metadata;
+    this.initialInnings = initialInnings;
+    this.activeInnings = initialInnings;
     this.eventLog = new MatchEventLog(metadata);
-    this.ensureLedger(1);
+    this.ensureLedger(initialInnings);
   }
 
   private ensureLedger(innings: number): InningsLedger {
@@ -204,13 +214,13 @@ export class DeliveryStateMachine {
   reset(): void {
     this.ledgers = new Map();
     this.deliveries.length = 0;
-    this.activeInnings = 1;
+    this.activeInnings = this.initialInnings;
     this.firstInningsRuns = null;
     this.target = null;
     this.matchCompleted = false;
     this.lastResultSummary = "";
     this.eventLog.reset();
-    this.ensureLedger(1);
+    this.ensureLedger(this.initialInnings);
   }
 }
 
@@ -218,8 +228,9 @@ export function replayDeliveries(
   metadata: MatchMetadata,
   deliveries: readonly CanonicalDelivery[],
   throughIndex?: number,
+  options: ReplayOptions = {},
 ): MatchSnapshot {
-  const machine = new DeliveryStateMachine(metadata);
+  const machine = new DeliveryStateMachine(metadata, options.initialInnings);
   const limit = throughIndex === undefined ? deliveries.length : Math.max(0, Math.min(throughIndex, deliveries.length));
   for (let index = 0; index < limit; index += 1) {
     machine.step(deliveries[index]!);

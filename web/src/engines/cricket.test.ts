@@ -15,6 +15,7 @@ import {
 import { fromBallDeliveries } from "../engines/deliveryAdapter";
 import { MatchEventLog } from "../engines/events";
 import { DeliveryStateMachine } from "../engines/stateMachine";
+import { buildLiveSnapshot, toBallDeliveries } from "../data/liveMatch";
 import type { BallDelivery } from "../types/match";
 
 describe("IPL 2025 Final dataset and shared engines", () => {
@@ -143,6 +144,31 @@ describe("IPL 2025 Final dataset and shared engines", () => {
     expect(liveSnapshot.innings[0]!.runs).toBe(snapshot.innings[0]!.runs);
     expect(liveSnapshot.innings[0]!.wickets).toBe(snapshot.innings[0]!.wickets);
     expect(liveSnapshot.innings[0]!.legalBalls).toBe(snapshot.innings[0]!.legalBalls);
+  });
+
+  it("replays live feeds that begin mid-chase or cross innings with only partial history", () => {
+    const secondInningsBalls = toBallDeliveries(
+      deliveries.filter((delivery) => delivery.innings === 2).slice(0, 3),
+    );
+    const secondOnly = buildLiveSnapshot(secondInningsBalls, IPL_2025_FINAL_METADATA.id);
+    expect(secondOnly.snapshot.activeInnings).toBe(2);
+    expect(secondOnly.snapshot.target).toBeNull();
+    expect(secondOnly.canonical.every((delivery) => delivery.innings === 2)).toBe(true);
+
+    const partialFirstInnings = toBallDeliveries(
+      deliveries.filter((delivery) => delivery.innings === 1).slice(-3),
+    );
+    const mixedUnsorted = buildLiveSnapshot(
+      [...secondInningsBalls, ...partialFirstInnings],
+      IPL_2025_FINAL_METADATA.id,
+    );
+    expect(mixedUnsorted.snapshot.activeInnings).toBe(2);
+    expect(mixedUnsorted.canonical).toHaveLength(secondInningsBalls.length);
+    expect(mixedUnsorted.canonical.every((delivery) => delivery.innings === 2)).toBe(true);
+
+    const strictMachine = new DeliveryStateMachine(IPL_2025_FINAL_METADATA);
+    expect(() => strictMachine.step(deliveries.find((delivery) => delivery.innings === 2)!))
+      .toThrow("Out-of-order innings: expected 1, received 2.");
   });
 
   it("computes analytics breakdown, overs, phases, and spatial telemetry", () => {

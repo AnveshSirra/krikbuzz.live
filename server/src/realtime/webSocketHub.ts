@@ -23,6 +23,7 @@ interface ClientState {
   socket: WebSocket;
   channelKey: string;
   since: number;
+  batchReplay: boolean;
   lastSentSeq: number;
   replaying: boolean;
   buffer: BufferedBall[];
@@ -177,6 +178,7 @@ export class WebSocketHub {
       socket,
       channelKey,
       since,
+      batchReplay: requestUrl.searchParams.get("batchReplay") === "1",
       lastSentSeq: since,
       replaying: true,
       buffer: [],
@@ -255,6 +257,17 @@ export class WebSocketHub {
       if (!(await this.sendBatch(state, buffered))) {
         return;
       }
+    }
+    if (socket.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    if (state.batchReplay) {
+      socket.send(JSON.stringify({ type: "replay:complete" }), (error) => {
+        if (error) {
+          logWebSocketError("WebSocket replay completion signal failed.", error);
+          this.disconnectSlowClient(state);
+        }
+      });
     }
     state.replaying = false;
     state.buffer = [];

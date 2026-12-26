@@ -15,6 +15,12 @@ import type {
 const INITIAL_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 15_000;
 
+function buildBatchReplayUrl(config: StreamConfig, since: number): string {
+  const url = new URL(buildStreamUrl(config, since));
+  url.searchParams.set("batchReplay", "1");
+  return url.toString();
+}
+
 export interface MatchStreamState {
   status: ConnectionStatus;
   paused: boolean;
@@ -25,6 +31,7 @@ export interface MatchStreamState {
   ignoredMalformedCount: number;
   reconnectAttempt: number;
   activeUrl: string;
+  liveDelivery: BallDelivery | null;
   pause: () => void;
   resume: () => void;
   reconnect: () => void;
@@ -39,7 +46,7 @@ export function useMatchStream(config: StreamConfig): MatchStreamState {
   const [receivedCount, setReceivedCount] = useState(0);
   const [ignoredMalformedCount, setIgnoredMalformedCount] = useState(0);
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
-  const [activeUrl, setActiveUrl] = useState(() => buildStreamUrl(config, config.initialSince));
+  const [activeUrl, setActiveUrl] = useState(() => buildBatchReplayUrl(config, config.initialSince));
 
   const socketRef = useRef<WebSocket | null>(null);
   const retryTimerRef = useRef<number | null>(null);
@@ -50,6 +57,11 @@ export function useMatchStream(config: StreamConfig): MatchStreamState {
   const generationRef = useRef(0);
   const mountedRef = useRef(true);
   const configRef = useRef(config);
+  const replayingRef = useRef(true);
+  const replayDeliveriesRef = useRef<BallDelivery[]>([]);
+  const replayScorecardRef = useRef<Scorecard | null>(null);
+  const replayCountRef = useRef(0);
+  const [liveDelivery, setLiveDelivery] = useState<BallDelivery | null>(null);
   configRef.current = config;
 
   const clearRetryTimer = useCallback(() => {
@@ -86,7 +98,8 @@ export function useMatchStream(config: StreamConfig): MatchStreamState {
       closeCurrentSocket();
 
       const generation = ++generationRef.current;
-      const url = buildStreamUrl(configRef.current, lastSeqRef.current);
+      replayingRef.current = true;
+      const url = buildBatchReplayUrl(configRef.current, lastSeqRef.current);
       setActiveUrl(url);
       setStatus(isRetry ? "reconnecting" : "connecting");
 
@@ -131,23 +144,64 @@ export function useMatchStream(config: StreamConfig): MatchStreamState {
           return;
         }
 
+        if (parsed.kind === "replayComplete") {
+          replayingRef.current = false;
+          if (replayDeliveriesRef.current.length > 0) {
+            const replayDeliveries = replayDeliveriesRef.current;
+            setDeliveries((current) =>
+              replayDeliveries.reduce(
+                (merged, ball) => mergeDelivery(merged, ball).deliveries,
+                current,
+              ),
+            );
+          }
+          if (replayScorecardRef.current) {
+            setScorecard(replayScorecardRef.current);
+          }
+          if (replayCountRef.current > 0) {
+            setReceivedCount((count) => count + replayCountRef.current);
+          }
+          setLastSeq(lastSeqRef.current);
+          replayDeliveriesRef.current = [];
+          replayScorecardRef.current = null;
+          replayCountRef.current = 0;
+          return;
+        }
+
         if (parsed.kind === "scorecard") {
-          setScorecard(parsed.scorecard);
+          if (replayingRef.current) {
+            replayScorecardRef.current = parsed.scorecard;
+          } else {
+            setScorecard(parsed.scorecard);
+          }
           return;
         }
 
         if (parsed.kind === "commentary") {
-          setDeliveries((prev) => applyCommentaryPatch(prev, parsed.patch));
+          if (replayingRef.current) {
+            replayDeliveriesRef.current = applyCommentaryPatch(
+              replayDeliveriesRef.current,
+              parsed.patch,
+            );
+          } else {
+            setDeliveries((prev) => applyCommentaryPatch(prev, parsed.patch));
+          }
           return;
         }
 
         if (parsed.ball.seq !== null && parsed.ball.seq > lastSeqRef.current) {
           lastSeqRef.current = parsed.ball.seq;
-          setLastSeq(parsed.ball.seq);
+          if (!replayingRef.current) {
+            setLastSeq(parsed.ball.seq);
+          }
         }
 
         if (parsed.scorecard) {
-          setScorecard(parsed.scorecard);
+          if (replayingRef.current) {
+            replayScorecardRef.current = parsed.scorecard;
+          } else {
+            setScorecard(parsed.scorecard);
+          }
         }
 
         const isNewDelivery = !seenKeysRef.current.has(parsed.ball.key) &&
@@ -163,10 +217,24 @@ export function useMatchStream(config: StreamConfig): MatchStreamState {
               seenKeysRef.current.delete(firstKey);
             }
           }
-          setReceivedCount((count) => count + 1);
+          if (replayingRef.current) {
+            replayCountRef.current += 1;
+          } else {
+            setReceivedCount((count) => count + 1);
+          }
         }
 
-        setDeliveries((prev) => mergeDelivery(prev, parsed.ball).deliveries);
+        if (replayingRef.current) {
+          replayDeliveriesRef.current = mergeDelivery(
+            replayDeliveriesRef.current,
+            parsed.ball,
+          ).deliveries;
+        } else {
+          if (isNewDelivery) {
+            setLiveDelivery(parsed.ball);
+          }
+          setDeliveries((prev) => mergeDelivery(prev, parsed.ball).deliveries);
+        }
       };
 
       ws.onerror = () => {
@@ -211,11 +279,16 @@ export function useMatchStream(config: StreamConfig): MatchStreamState {
 
     setPaused(false);
     setDeliveries([]);
+    setLiveDelivery(null);
     setScorecard(null);
     setLastSeq(config.initialSince);
     setReceivedCount(0);
     setIgnoredMalformedCount(0);
     setReconnectAttempt(0);
+    replayingRef.current = true;
+    replayDeliveriesRef.current = [];
+    replayScorecardRef.current = null;
+    replayCountRef.current = 0;
 
     connect(false);
 
@@ -263,6 +336,7 @@ export function useMatchStream(config: StreamConfig): MatchStreamState {
     ignoredMalformedCount,
     reconnectAttempt,
     activeUrl,
+    liveDelivery,
     pause,
     resume,
     reconnect,

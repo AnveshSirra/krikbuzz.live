@@ -10,13 +10,14 @@ interface CommentaryFeedProps {
   status: ConnectionStatus;
   paused: boolean;
   matchId: string;
+  animatedDeliveryKey?: string | null;
 }
 
 const BADGE_STYLES: Record<BallChipTone, string> = {
   dot: "bg-slate-100 text-slate-600 ring-slate-200",
-  run: "bg-slate-900 text-white ring-slate-900",
+  run: "bg-sky-50 text-sky-900 ring-sky-200",
   four: "bg-sky-600 text-white ring-sky-700/60",
-  six: "bg-emerald-600 text-white ring-emerald-700/60",
+  six: "bg-violet-600 text-white ring-violet-700/60",
   extra: "bg-amber-100 text-amber-800 ring-amber-300",
   wicket: "bg-rose-600 text-white ring-rose-700/60",
 };
@@ -39,6 +40,7 @@ export function CommentaryFeed({
   status,
   paused,
   matchId,
+  animatedDeliveryKey = null,
 }: CommentaryFeedProps) {
   if (deliveries.length === 0) {
     const waitingForConnection = status === "connecting" || status === "reconnecting";
@@ -95,7 +97,7 @@ export function CommentaryFeed({
       </div>
 
       <ol className="space-y-2">
-        {deliveries.map((ball, index) => {
+        {deliveries.map((ball) => {
           const meta = getBallChipMeta(ball);
           const totalRuns = ball.runs_off_bat + ball.extras;
           const strikerLabel = ball.striker ?? "Batter";
@@ -108,7 +110,7 @@ export function CommentaryFeed({
               key={ball.key}
               className={`rounded-xl border border-slate-200/80 border-l-4 p-3 shadow-xs transition-colors ${
                 CARD_ACCENT_STYLES[meta.tone]
-              } ${index === 0 ? "animate-ball-enter" : ""}`}
+              } ${ball.key === animatedDeliveryKey ? "animate-ball-enter" : ""}`}
             >
               <div className="flex items-start gap-3">
                 {/* Left column: over.ball + result badge */}

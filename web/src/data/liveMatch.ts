@@ -36,13 +36,31 @@ export function createLiveMetadata(matchId: string): MatchMetadata {
 }
 
 export function buildLiveSnapshot(
-  deliveriesDescending: readonly BallDelivery[],
+  deliveries: readonly BallDelivery[],
   matchId: string,
 ): { canonical: CanonicalDelivery[]; snapshot: MatchSnapshot } {
-  const canonical = fromBallDeliveries([...deliveriesDescending].reverse(), matchId);
+  const metadata = createLiveMetadata(matchId);
+  let canonical = fromBallDeliveries(deliveries, matchId);
+  let initialInnings = canonical[0]?.innings ?? 1;
+
+  if (initialInnings === 1 && canonical.some((delivery) => delivery.innings > 1)) {
+    const firstInnings = canonical.filter((delivery) => delivery.innings === 1);
+    const firstInningsBalls = firstInnings.filter((delivery) => delivery.isLegal).length;
+    const firstInningsWickets = firstInnings.filter((delivery) => delivery.wicket !== null).length;
+    const firstInningsComplete =
+      firstInningsBalls >= metadata.oversLimit * 6 || firstInningsWickets >= 10;
+
+    if (!firstInningsComplete) {
+      initialInnings = Math.max(...canonical.map((delivery) => delivery.innings));
+      canonical = canonical.filter((delivery) => delivery.innings === initialInnings);
+    }
+  }
+
   return {
     canonical,
-    snapshot: replayDeliveries(createLiveMetadata(matchId), canonical),
+    snapshot: replayDeliveries(metadata, canonical, undefined, {
+      initialInnings,
+    }),
   };
 }
 
