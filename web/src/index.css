@@ -74,3 +74,15 @@
     animation: none !important;
   }
 }
+
+/* Colour theme: navy header, soft blue page, accented boxes */
+body { background-color: #e9eff6; }
+#root header { background: linear-gradient(90deg, #0b2545, #13315c); border-color: #13315c; }
+#root header :is(span, p, h1, strong, a):not(button *) { color: #ffffff; }
+#root section.rounded-2xl {
+  background: linear-gradient(180deg, #ffffff 0%, #f6f9fd 100%);
+  border-color: #cbd8e6;
+  border-top: 3px solid #13315c;
+  box-shadow: 0 4px 14px rgb(11 37 69 / 0.08);
+}
+#root header button { color: #ffffff; background: transparent; border-color: rgb(255 255 255 / 0.6); }

@@ -40,6 +40,12 @@ interface MatchTabsProps {
   apiBaseUrl: string;
 }
 
+// The demo match squads, the same names as server/src/simulator/players.ts.
+const DEMO_SQUADS: Record<string, readonly string[]> = {
+  Tigers: ["Arjun Rao", "Kabir Sen", "Vihaan Das", "Rohan Mehta", "Ishaan Kapoor", "Dev Arora", "Nikhil Bhat", "Kunal Sethi", "Sameer Iyer", "Aditya Bose", "Yash Malhotra"],
+  Falcons: ["Dev Malhotra", "Ayaan Khanna", "Neil Varma", "Raghav Menon", "Siddharth Rao", "Pranav Joshi", "Manav Gill", "Rehan Dsouza", "Harsh Venkatesh", "Om Prakash", "Aarav Nair"],
+};
+
 function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <section className={`rounded-2xl border border-slate-200 bg-white p-4 shadow-sm ${className}`}>{children}</section>;
 }
@@ -144,24 +150,14 @@ function InfoTab({
   );
 }
 
-function SquadsTab({ snapshot, details }: { snapshot: MatchSnapshot | null; details: MatchDetails | null }) {
-  if (!snapshot) return <p role="status" className="rounded-xl bg-[#f5f7fa] p-4 text-sm text-slate-500">No player records yet.</p>;
-  const teamPlayers = [
-    { name: details?.teamA ?? "", id: "team-a" },
-    { name: details?.teamB ?? "", id: "team-b" },
-  ].filter((team) => team.name).map((team) => {
-    const players = [...new Set(snapshot.innings.flatMap((innings) => [
-      ...(innings.battingTeamId === team.id ? innings.batting.map((player) => player.name) : []),
-      ...(innings.bowlingTeamId === team.id ? innings.bowling.map((player) => player.name) : []),
-    ]).filter(Boolean))];
-    return { ...team, players };
-  });
+function SquadsTab({ details }: { details: MatchDetails | null }) {
+  const teams = [details?.teamA, details?.teamB].filter((name): name is string => Boolean(name));
+  if (teams.length === 0) return <p role="status" className="rounded-xl bg-[#f5f7fa] p-4 text-sm text-slate-500">No squad details yet.</p>;
   return (
     <div className="space-y-3">
-      <p className="text-xs text-slate-500">Only players named in recorded demo deliveries are listed; this is not a full squad list.</p>
-      {teamPlayers.map((team) => <Card key={team.id}>
-        <h2 className="text-sm font-bold text-slate-900">{team.name}</h2>
-        {team.players.length > 0 ? <ul className="mt-3 flex flex-wrap gap-2">{team.players.map((player) => <li key={player} className="rounded-full bg-[#f5f7fa] px-3 py-1.5 text-xs font-medium text-slate-700">{player}</li>)}</ul> : <p role="status" className="mt-2 text-sm text-slate-500">No player records for this team.</p>}
+      {teams.map((team) => <Card key={team}>
+        <h2 className="text-sm font-bold text-slate-900">{team} squad</h2>
+        {DEMO_SQUADS[team] ? <ol className="mt-3 grid grid-cols-2 gap-2">{DEMO_SQUADS[team].map((player, index) => <li key={player} className="flex items-center gap-2 rounded-lg bg-[#eef3f9] px-3 py-2 text-xs font-semibold text-slate-800"><span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#13315c] text-[10px] text-white">{index + 1}</span>{player}</li>)}</ol> : <p role="status" className="mt-2 text-sm text-slate-500">No squad details for this team.</p>}
       </Card>)}
     </div>
   );
@@ -274,7 +270,7 @@ export function MatchTabs(props: MatchTabsProps) {
         </div>;
       }
       case "scorecard": return snapshot ? <ScorecardView snapshot={snapshot} /> : <p role="status" className="rounded-xl bg-[#f5f7fa] p-4 text-sm text-slate-500">No scorecard data yet.</p>;
-      case "squads": return <SquadsTab snapshot={snapshot} details={props.details} />;
+      case "squads": return <SquadsTab details={props.details} />;
       case "overs": return <OversTab deliveries={props.deliveries} />;
       case "graphs": return <GraphsTab deliveries={props.deliveries} />;
       case "highlights": return <HighlightsTab deliveries={props.deliveries} />;

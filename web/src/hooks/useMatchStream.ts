@@ -16,6 +16,8 @@ import type {
 const INITIAL_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 15_000;
 
+const NO_DELIVERIES: readonly BallDelivery[] = [];
+
 function buildBatchReplayUrl(config: StreamConfig, since: number): string {
   const url = new URL(buildStreamUrl(config, since));
   url.searchParams.set("batchReplay", "1");
@@ -44,7 +46,7 @@ export interface MatchStreamState {
 export function useMatchStream(
   config: StreamConfig,
   enabled = true,
-  initialDeliveries: readonly BallDelivery[] = [],
+  initialDeliveries: readonly BallDelivery[] = NO_DELIVERIES,
 ): MatchStreamState {
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [paused, setPaused] = useState(false);

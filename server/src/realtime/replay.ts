@@ -31,7 +31,7 @@ export async function loadMatchReplay(
   if (options.currentInningsOnly) {
     try {
       const currentInningsResult = await pool.query<{ lowest_seq: number }>(
-`SELECT COALESCE(MIN(d.seq), $1::int) AS lowest_seq
+`SELECT COALESCE(MIN(d.seq), 0)::int AS lowest_seq
          FROM deliveries d
          JOIN matches m ON m.id = d.match_id
          WHERE (m.slug = $1 OR m.id::text = $1)
