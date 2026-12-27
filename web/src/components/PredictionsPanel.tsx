@@ -1,21 +1,20 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { getUserFacingError, requestJson } from "../lib/api";
+import type { BallDelivery } from "../types/match";
 
 interface PredictionsPanelProps {
   apiBaseUrl: string;
   matchId: string;
   token: string | null;
-}
-
-interface MatchDetails {
-  status: string;
-  currentInnings: number;
-  oversLimit: number;
-}
-
-interface DeliveryPosition {
-  innings: number;
-  over_number: number;
+  lastSeq: number;
+  deliveries: BallDelivery[];
+  match: {
+    status: string;
+    currentInnings: number;
+    oversLimit: number;
+  } | null;
+  onRetryMatch: () => void;
+  matchError: string | null;
 }
 
 interface PredictionTarget {
@@ -34,6 +33,11 @@ export function PredictionsPanel({
   apiBaseUrl,
   matchId,
   token,
+  lastSeq,
+  deliveries,
+  match,
+  onRetryMatch,
+  matchError,
 }: PredictionsPanelProps) {
   const [target, setTarget] = useState<PredictionTarget | null>(null);
   const [loading, setLoading] = useState(true);
@@ -42,53 +46,38 @@ export function PredictionsPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
-  const [refreshKey, setRefreshKey] = useState(0);
-
   useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
     setError(null);
-
-    void Promise.all([
-      requestJson<{ match: MatchDetails }>(
-        apiBaseUrl,
-        `/api/matches/${encodeURIComponent(matchId)}`,
-        { signal: controller.signal },
-      ),
-      requestJson<{ deliveries: DeliveryPosition[] }>(
-        apiBaseUrl,
-        `/api/matches/${encodeURIComponent(matchId)}/deliveries`,
-        { signal: controller.signal },
-      ),
-    ]).then(([matchResult, deliveryResult]) => {
-      const match = matchResult.match;
-      const currentDeliveries = deliveryResult.deliveries.filter(
-        (delivery) => delivery.innings === match.currentInnings,
-      );
-      const highestStartedOver = currentDeliveries.reduce(
-        (highest, delivery) => Math.max(highest, delivery.over_number),
-        0,
-      );
-      const nextInnings =
-        match.status === "completed" ||
-        match.status === "abandoned" ||
-        highestStartedOver >= match.oversLimit;
-      setTarget({
+    if (!match) {
+      setLoading(true);
+      return;
+    }
+    const currentDeliveries = deliveries.filter(
+      (delivery) => delivery.innings === match.currentInnings,
+    );
+    const highestStartedOver = currentDeliveries.reduce(
+      (highest, delivery) => Math.max(highest, delivery.over_number),
+      0,
+    );
+    const nextInnings =
+      match.status === "completed" ||
+      match.status === "abandoned" ||
+      highestStartedOver >= match.oversLimit;
+    setTarget((current) => {
+      const next = {
         innings: nextInnings ? match.currentInnings + 1 : match.currentInnings,
         over: nextInnings ? 1 : highestStartedOver + 1,
-      });
-    }).catch((requestError: unknown) => {
-      if (!controller.signal.aborted) {
-        setError(getUserFacingError(requestError));
-      }
-    }).finally(() => {
-      if (!controller.signal.aborted) {
-        setLoading(false);
-      }
+      };
+      return current?.innings === next.innings && current.over === next.over ? current : next;
     });
+    setLoading(false);
+  }, [deliveries, lastSeq, match]);
 
-    return () => controller.abort();
-  }, [apiBaseUrl, matchId, refreshKey]);
+  useEffect(() => {
+    setSubmitted(false);
+    setNotice(null);
+    setError(null);
+  }, [target?.innings, target?.over]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -127,7 +116,14 @@ export function PredictionsPanel({
         </p>
       </div>
 
-      {loading ? (
+      {matchError && !match ? (
+        <div className="space-y-3 rounded-xl bg-rose-50 p-4 text-sm text-rose-800">
+          <p role="alert">{matchError}</p>
+          <button type="button" onClick={onRetryMatch} className="min-h-11 rounded-lg border border-rose-300 px-3 font-semibold">
+            Try again
+          </button>
+        </div>
+      ) : loading ? (
         <p role="status" className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
           Checking the next eligible over...
         </p>
@@ -136,7 +132,7 @@ export function PredictionsPanel({
           <p role="alert">{error}</p>
           <button
             type="button"
-            onClick={() => setRefreshKey((value) => value + 1)}
+            onClick={onRetryMatch}
             className="min-h-11 rounded-lg border border-rose-300 px-3 font-semibold hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-rose-700"
           >
             Try again
@@ -159,6 +155,7 @@ export function PredictionsPanel({
               onChange={(event) => {
                 if (isPredictionBucket(event.target.value)) {
                   setBucket(event.target.value);
+                  setError(null);
                 }
               }}
               className="mt-1.5 min-h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-base focus-visible:outline-2 focus-visible:outline-emerald-700"

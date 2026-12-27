@@ -1,6 +1,7 @@
 import type {
   BallDelivery,
   CommentaryPatch,
+  ChatMessage,
   ParsedStreamEvent,
   Scorecard,
 } from "../types/match";
@@ -30,6 +31,28 @@ function asNonEmptyString(value: unknown): string | null {
 
 function asBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
+}
+
+function parseChatMessage(value: unknown): ChatMessage | null {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    typeof value.matchId !== "string" ||
+    typeof value.userId !== "string" ||
+    typeof value.userName !== "string" ||
+    typeof value.body !== "string" ||
+    typeof value.createdAt !== "string"
+  ) {
+    return null;
+  }
+  return {
+    id: value.id as string,
+    matchId: value.matchId as string,
+    userId: value.userId as string,
+    userName: value.userName as string,
+    body: value.body as string,
+    createdAt: value.createdAt as string,
+  };
 }
 
 function parseScorecard(value: unknown): Scorecard | null {
@@ -196,7 +219,23 @@ export function parseStreamFrame(
     return { kind: "commentary", patch };
   }
 
-  if (type === "leaderboard" || type === "chat:message" || type === "chat:deleted" || type === "ping" || type === "pong") {
+  if (type === "chat:message") {
+    const message = parseChatMessage(parsed.message);
+    return message ? { kind: "chatMessage", message } : null;
+  }
+
+  if (type === "chat:deleted") {
+    if (typeof parsed.matchId !== "string" || typeof parsed.messageId !== "string") {
+      return null;
+    }
+    return { kind: "chatDeleted", matchId: parsed.matchId, messageId: parsed.messageId };
+  }
+
+  if (type === "leaderboard") {
+    return { kind: "leaderboard" };
+  }
+
+  if (type === "ping" || type === "pong") {
     return { kind: "ignored" };
   }
 

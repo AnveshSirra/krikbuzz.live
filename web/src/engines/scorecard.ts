@@ -203,17 +203,23 @@ export class InningsLedger {
   }
 
   applyDelivery(delivery: CanonicalDelivery): void {
-    const striker = this.ensureBatter(delivery.striker);
-    this.ensureBatter(delivery.nonStriker);
-    const bowler = this.ensureBowler(delivery.bowler);
+    const striker = delivery.striker ? this.ensureBatter(delivery.striker) : null;
+    if (delivery.nonStriker) this.ensureBatter(delivery.nonStriker);
+    const bowler = delivery.bowler ? this.ensureBowler(delivery.bowler) : null;
 
-    if (this.striker === null) {
+    if (!this.striker && delivery.striker) {
       this.striker = delivery.striker;
+    }
+    if (!this.nonStriker && delivery.nonStriker) {
       this.nonStriker = delivery.nonStriker;
+    }
+    if (!this.partnershipBatterOne && delivery.striker) {
       this.partnershipBatterOne = delivery.striker;
+    }
+    if (!this.partnershipBatterTwo && delivery.nonStriker) {
       this.partnershipBatterTwo = delivery.nonStriker;
     }
-    this.currentBowler = delivery.bowler;
+    this.currentBowler = delivery.bowler || null;
 
     const isWide = delivery.extraKind === "wide";
     const isNoBall = delivery.extraKind === "no_ball";
@@ -222,8 +228,7 @@ export class InningsLedger {
     const chargedToBowler =
       delivery.runsOffBat +
       delivery.extras.wides +
-      delivery.extras.noBalls +
-      delivery.extras.penalties;
+      delivery.extras.noBalls;
 
     this.runs += delivery.totalRuns;
     this.extras.wides += delivery.extras.wides;
@@ -233,26 +238,32 @@ export class InningsLedger {
     this.extras.penalties += delivery.extras.penalties;
     this.extras.total += delivery.extras.total;
 
-    if (!isWide) {
+    if (!isWide && striker) {
       striker.balls += 1;
     }
-    striker.runs += delivery.runsOffBat;
-    if (delivery.runsOffBat === 4) striker.fours += 1;
-    if (delivery.runsOffBat === 6) striker.sixes += 1;
+    if (striker) {
+      striker.runs += delivery.runsOffBat;
+      if (delivery.runsOffBat === 4) striker.fours += 1;
+      if (delivery.runsOffBat === 6) striker.sixes += 1;
+    }
 
-    bowler.runs += chargedToBowler;
-    bowler.wides += delivery.extras.wides;
-    bowler.noBalls += delivery.extras.noBalls;
-    if (delivery.runsOffBat === 4) bowler.fours += 1;
-    if (delivery.runsOffBat === 6) bowler.sixes += 1;
+    if (bowler) {
+      bowler.runs += chargedToBowler;
+      bowler.wides += delivery.extras.wides;
+      bowler.noBalls += delivery.extras.noBalls;
+      if (delivery.runsOffBat === 4) bowler.fours += 1;
+      if (delivery.runsOffBat === 6) bowler.sixes += 1;
+    }
 
     if (isLegal) {
       this.legalBalls += 1;
-      bowler.legalBalls += 1;
-      bowler.overBalls += 1;
-      bowler.overRuns += chargedToBowler;
-      if (chargedToBowler === 0 && delivery.runsOffBat === 0) {
-        bowler.dotBalls += 1;
+      if (bowler) {
+        bowler.legalBalls += 1;
+        bowler.overBalls += 1;
+        bowler.overRuns += chargedToBowler;
+        if (chargedToBowler === 0 && delivery.runsOffBat === 0) {
+          bowler.dotBalls += 1;
+        }
       }
       this.partnershipBalls += 1;
     }
@@ -270,22 +281,26 @@ export class InningsLedger {
     if (delivery.wicket) {
       this.wickets += 1;
       const dismissedName = delivery.wicket.dismissedPlayer || delivery.striker;
-      const dismissed = this.ensureBatter(dismissedName);
-      dismissed.isOut = true;
-      dismissed.dismissal = formatDismissalString(delivery);
-      if (delivery.wicket.kind !== "run_out" && delivery.wicket.kind !== "retired_hurt") {
-        bowler.wickets += 1;
+      const dismissed = dismissedName ? this.ensureBatter(dismissedName) : null;
+      if (dismissed) {
+        dismissed.isOut = true;
+        dismissed.dismissal = formatDismissalString(delivery);
       }
-      this.fallOfWickets.push({
-        wicketNumber: this.wickets,
-        batter: dismissedName,
-        runs: this.runs,
-        overs: formatOvers(this.legalBalls),
-        legalBalls: this.legalBalls,
-        dismissal: dismissed.dismissal,
-        partnershipRuns: this.partnershipRuns,
-        partnershipBalls: this.partnershipBalls,
-      });
+      if (delivery.wicket.kind !== "run_out" && delivery.wicket.kind !== "retired_hurt") {
+        if (bowler) bowler.wickets += 1;
+      }
+      if (dismissed) {
+        this.fallOfWickets.push({
+          wicketNumber: this.wickets,
+          batter: dismissedName,
+          runs: this.runs,
+          overs: formatOvers(this.legalBalls),
+          legalBalls: this.legalBalls,
+          dismissal: dismissed.dismissal,
+          partnershipRuns: this.partnershipRuns,
+          partnershipBalls: this.partnershipBalls,
+        });
+      }
       this.partnerships.push({
         batterOne: this.partnershipBatterOne ?? dismissedName,
         batterTwo: this.partnershipBatterTwo ?? delivery.nonStriker,
@@ -301,8 +316,8 @@ export class InningsLedger {
       const nextBatter = this.battingLineup.find(
         (name) => !occupied.has(name) && !this.batters.get(name)?.isOut,
       );
-      const incoming = nextBatter ?? `Batter ${this.wickets + 1}`;
-      this.ensureBatter(incoming);
+      const incoming = nextBatter ?? "";
+      if (incoming) this.ensureBatter(incoming);
       if (delivery.striker === this.striker || delivery.wicket.kind !== "run_out") {
         this.striker = incoming;
       } else {
@@ -316,12 +331,12 @@ export class InningsLedger {
       const current = this.striker;
       this.striker = this.nonStriker;
       this.nonStriker = current;
-      this.closeBowlerOver(bowler);
+      if (bowler) this.closeBowlerOver(bowler);
     }
   }
 
   getSnapshot(target: number | null = null): InningsSnapshot {
-    const batting: BatterFigures[] = this.battingOrder.map((name) => {
+    const batting: BatterFigures[] = this.battingOrder.filter(Boolean).map((name) => {
       const batter = this.batters.get(name)!;
       return {
         name: batter.name,
@@ -340,6 +355,7 @@ export class InningsLedger {
 
     const bowling: BowlerFigures[] = [...this.bowlers.values()]
       .sort((a, b) => b.wickets - a.wickets || a.legalBalls - b.legalBalls)
+      .filter((bowler) => Boolean(bowler.name))
       .map((bowler) => ({
         name: bowler.name,
         overs: formatOvers(bowler.legalBalls),

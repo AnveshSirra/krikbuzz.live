@@ -1,10 +1,10 @@
 @import "tailwindcss";
 
 @theme {
-  --color-pitch-950: #061410;
+  --color-pitch-950: #0b1f1a;
   --color-pitch-900: #0b1f1a;
-  --color-pitch-800: #12332a;
-  --color-pitch-700: #1a4b3d;
+  --color-pitch-800: #009270;
+  --color-pitch-700: #00795e;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -15,7 +15,7 @@
   }
 
   body {
-    background-color: #f3f5f4;
+    background-color: #ffffff;
     color: #0f172a;
     min-height: 100dvh;
   }
@@ -57,8 +57,18 @@
   animation: ball-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes brand-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .68; }
+}
+
+.animate-brand-blink {
+  animation: brand-blink 1.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-ball-enter,
+  .animate-brand-blink,
   .animate-pulse,
   .animate-spin {
     animation: none !important;

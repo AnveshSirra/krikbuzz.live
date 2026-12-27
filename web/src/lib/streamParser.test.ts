@@ -45,9 +45,24 @@ describe("streamParser", () => {
     expect(parseStreamFrame("123")).toBeNull();
     expect(parseStreamFrame("[]")).toBeNull();
     expect(parseStreamFrame(JSON.stringify({ type: "ball" }))).toBeNull();
-    expect(parseStreamFrame(JSON.stringify({ type: "chat:message", message: {} }))).toEqual({
-      kind: "ignored",
-    });
+    expect(parseStreamFrame(JSON.stringify({ type: "chat:message", message: {} }))).toBeNull();
+
+    expect(parseStreamFrame(JSON.stringify({
+      type: "chat:message",
+      message: {
+        id: "chat-1",
+        matchId: "demo",
+        userId: "user-1",
+        userName: "Demo Fan",
+        body: "Good shot",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    }))).toMatchObject({ kind: "chatMessage", message: { id: "chat-1", body: "Good shot" } });
+    expect(parseStreamFrame(JSON.stringify({
+      type: "chat:deleted",
+      matchId: "demo",
+      messageId: "chat-1",
+    }))).toEqual({ kind: "chatDeleted", matchId: "demo", messageId: "chat-1" });
 
     const parsed = parseStreamFrame(makeBallFrame());
     expect(parsed?.kind).toBe("ball");

@@ -1,195 +1,112 @@
-import { formatDeliveryOverBall } from "../lib/streamParser";
+import { getBallChipMeta } from "../lib/streamParser";
 import type { BallDelivery, ConnectionStatus, Scorecard } from "../types/match";
 
 interface MatchHeaderProps {
-  matchId: string;
+  title: string;
+  teamA: string;
+  teamB: string;
   scorecard: Scorecard | null;
   latestBall: BallDelivery | null;
+  recentBalls: BallDelivery[];
   status: ConnectionStatus;
-  paused: boolean;
-  reconnectAttempt: number;
-  onPause: () => void;
-  onResume: () => void;
   onReconnect: () => void;
 }
 
-const STATUS_META: Record<
-  ConnectionStatus,
-  { label: string; dotClass: string; pillClass: string }
-> = {
-  connecting: {
-    label: "Connecting",
-    dotClass: "bg-amber-400 animate-pulse",
-    pillClass: "bg-amber-300/15 text-amber-100 ring-amber-300/30",
-  },
-  live: {
-    label: "Live",
-    dotClass: "bg-emerald-400 animate-pulse",
-    pillClass: "bg-emerald-500/15 text-emerald-200 ring-emerald-400/35",
-  },
-  reconnecting: {
-    label: "Reconnecting",
-    dotClass: "bg-orange-400 animate-pulse",
-    pillClass: "bg-orange-300/15 text-orange-100 ring-orange-300/35",
-  },
-  closed: {
-    label: "Closed",
-    dotClass: "bg-slate-400",
-    pillClass: "bg-slate-500/20 text-slate-200 ring-slate-400/30",
-  },
+function TeamCrest({ name }: { name: string }) {
+  const initials = name
+    .split(/\s+/)
+    .map((word) => word[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+  return (
+    <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#e8f5f1] text-xs font-extrabold text-[#00795e] ring-1 ring-[#b7ded2]">
+      {initials || "?"}
+    </span>
+  );
+}
+
+const BALL_TONE: Record<string, string> = {
+  dot: "bg-[#f5f7fa] text-slate-700",
+  run: "bg-[#e8f5f1] text-[#00795e]",
+  four: "bg-[#009270] text-white",
+  six: "bg-[#00795e] text-white",
+  extra: "bg-amber-50 text-amber-800",
+  wicket: "bg-[#e63946] text-white",
 };
 
 export function MatchHeader({
-  matchId,
+  title,
+  teamA,
+  teamB,
   scorecard,
   latestBall,
+  recentBalls,
   status,
-  paused,
-  reconnectAttempt,
-  onPause,
-  onResume,
   onReconnect,
 }: MatchHeaderProps) {
-  const statusMeta = STATUS_META[status];
-  const runs = scorecard?.runs ?? 0;
-  const wickets = scorecard?.wickets ?? 0;
-  const hasData = scorecard !== null || latestBall !== null;
-
-  const displayOvers = latestBall
-    ? formatDeliveryOverBall(latestBall)
-    : (scorecard?.overs ?? "0.0");
-  const legalOvers = scorecard?.overs;
-  const showLegalOversNote =
-    legalOvers !== undefined && latestBall !== null && legalOvers !== displayOvers;
-
-  const runRate =
-    scorecard?.runRate !== undefined && Number.isFinite(scorecard.runRate)
-      ? scorecard.runRate.toFixed(2)
-      : null;
-
-  const innings = latestBall?.innings ?? scorecard?.innings ?? null;
+  const score = scorecard ? `${scorecard.runs}/${scorecard.wickets}` : "--/--";
+  const overs = scorecard?.overs;
+  const runRate = scorecard?.runRate;
 
   return (
-    <header className="relative isolate overflow-hidden rounded-2xl bg-pitch-900 text-white shadow-lg shadow-pitch-900/10">
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_80%_10%,rgba(52,122,91,.38),transparent_42%),linear-gradient(115deg,#0b1f1a_15%,#12332a_65%,#0b1f1a)]" />
-        <svg viewBox="0 0 360 200" className="absolute -right-7 -top-10 h-48 w-80 opacity-[0.12]" fill="none">
-          <circle cx="250" cy="48" r="105" stroke="#e8d7a8" strokeWidth="1" />
-          <circle cx="250" cy="48" r="82" stroke="#e8d7a8" strokeWidth="1" strokeDasharray="3 7" />
-          <path d="M225 -10c24 25 24 92 0 118m51-118c-24 25-24 92 0 118" stroke="#f8f4e9" strokeWidth="2" strokeDasharray="5 6" />
-          <path d="M0 154c66-22 136-22 204 0s108 22 156 0" stroke="#9bd1ae" strokeWidth="1" />
-          <path d="M0 170c66-22 136-22 204 0s108 22 156 0" stroke="#9bd1ae" strokeWidth="1" />
-        </svg>
-      </div>
-      <div className="relative z-10 mx-auto w-full max-w-2xl px-3.5 py-2.5 sm:px-5 lg:max-w-5xl">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-display text-xl font-bold tracking-wide text-white">
-              {matchId === "demo" ? "LIVE MATCH" : "MATCH CENTRE"}
-            </span>
-            <span className="max-w-28 shrink-0 truncate rounded-md bg-white/10 px-2 py-1 font-mono text-[10px] font-medium text-emerald-100 ring-1 ring-white/10 sm:max-w-none">
-              {matchId}
-            </span>
-            {innings !== null && (
-              <span className="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-200 tabular-nums">
-                Inn {innings}
-              </span>
-            )}
-          </div>
-
-          <span
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${statusMeta.pillClass}`}
-            role="status"
-            aria-live="polite"
-          >
-            <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`} />
-            <span>
-              {paused ? "Paused" : statusMeta.label}
-              {!paused && status === "reconnecting" && reconnectAttempt > 1
-                ? ` #${reconnectAttempt}`
-                : ""}
-            </span>
+    <section className="relative isolate overflow-hidden rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-4">
+      <svg aria-hidden="true" viewBox="0 0 360 150" className="pointer-events-none absolute right-0 top-0 -z-10 h-full w-2/3 text-[#009270] opacity-[0.08]" fill="none">
+        <path d="M130 160c39-72 100-110 184-112 18 0 33 2 50 8M146 160c40-62 96-94 171-94 18 0 34 3 49 8" stroke="currentColor" />
+        <circle cx="292" cy="45" r="43" stroke="currentColor" />
+        <path d="M280 13c15 18 15 45 0 63m25-63c-15 18-15 45 0 63" stroke="currentColor" strokeDasharray="3 4" />
+      </svg>
+      <div className="flex items-center justify-between gap-2">
+        <p className="min-w-0 truncate text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+          {title || "Demo match"}
+        </p>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className={`h-2 w-2 rounded-full ${status === "live" ? "bg-[#009270]" : status === "connecting" ? "animate-pulse bg-amber-500" : "bg-slate-400"}`} />
+          <span className="text-[11px] font-semibold text-slate-600">
+            {status === "live" ? "Live" : status === "connecting" ? "Connecting" : status === "reconnecting" ? "Reconnecting" : "Offline"}
           </span>
-        </div>
-
-        <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
-          <div className="flex min-w-0 items-baseline gap-2.5">
-            <div
-              aria-label={hasData ? `${runs} runs, ${wickets} wickets` : "Score loading"}
-              aria-live="polite"
-              aria-atomic="true"
-              className="font-display text-[36px] leading-none font-bold tracking-tight tabular-nums sm:text-4xl"
-            >
-              {hasData ? (
-                <>
-                  {runs}
-                  <span className="text-emerald-300/90">/</span>
-                  {wickets}
-                </>
-              ) : (
-                <span className="text-white/40">--/--</span>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-emerald-100/80 tabular-nums">
-              <span className="font-semibold text-white">
-                {displayOvers} <span className="font-normal text-emerald-200/75">ov</span>
-              </span>
-              {showLegalOversNote && (
-                <span className="hidden text-[11px] text-emerald-200/60 sm:inline">
-                  ({legalOvers} legal)
-                </span>
-              )}
-              {runRate !== null && (
-                <span className="text-[11px] text-emerald-200/80">
-                  CRR <span className="font-semibold text-white">{runRate}</span>
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            {paused ? (
-              <button
-                type="button"
-                onClick={onResume}
-                className="inline-flex min-h-10 items-center gap-1 rounded-xl bg-emerald-300 px-3 text-xs font-bold text-pitch-950 transition active:scale-[0.98] hover:bg-emerald-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                aria-label="Resume live stream"
-              >
-                <svg className="h-3 w-3" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                  <path d="M4 2.5v11l9-5.5-9-5.5Z" />
-                </svg>
-                Resume
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onPause}
-                className="inline-flex min-h-10 items-center gap-1 rounded-xl bg-white/10 px-3 text-xs font-semibold text-white ring-1 ring-white/15 transition active:scale-[0.98] hover:bg-white/15 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
-                aria-label="Pause live stream"
-              >
-                <svg className="h-3 w-3" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                  <path d="M3 2.5h3.5v11H3v-11Zm6.5 0H13v11H9.5v-11Z" />
-                </svg>
-                Pause
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onReconnect}
-              className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-xl bg-white/10 p-1.5 text-emerald-100 ring-1 ring-white/15 transition active:scale-[0.98] hover:bg-white/15 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
-              aria-label="Reconnect stream"
-              title="Reconnect"
-            >
-              <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                <path d="M21 3v6h-6" />
-              </svg>
+          {status === "closed" && (
+            <button type="button" onClick={onReconnect} className="min-h-8 rounded-lg px-2 text-[11px] font-semibold text-[#00795e] underline">
+              Retry
             </button>
-          </div>
+          )}
         </div>
       </div>
-    </header>
+
+      <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {teamA && <TeamCrest name={teamA} />}
+          <span className="truncate text-sm font-bold text-slate-900">{teamA}</span>
+        </div>
+        <span className="text-[10px] font-semibold text-slate-400">VS</span>
+        <div className="flex min-w-0 items-center justify-end gap-2">
+          <span className="truncate text-right text-sm font-bold text-slate-900">{teamB}</span>
+          {teamB && <TeamCrest name={teamB} />}
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-end justify-between gap-x-3 gap-y-2 border-t border-slate-100 pt-3">
+        <div className="flex items-baseline gap-2">
+          <span className="text-[32px] leading-none font-extrabold tracking-tight tabular-nums text-slate-950">{score}</span>
+          {overs && <span className="text-sm font-medium tabular-nums text-slate-500">{overs} ov</span>}
+          {typeof runRate === "number" && Number.isFinite(runRate) && (
+            <span className="text-xs tabular-nums text-slate-500">RR {runRate.toFixed(2)}</span>
+          )}
+          {latestBall && <span className="text-[10px] text-slate-400">Inn {latestBall.innings}</span>}
+        </div>
+        {recentBalls.length > 0 && (
+          <div className="flex items-center gap-1.5" aria-label="Last six balls">
+            {recentBalls.map((ball) => {
+              const { label, tone, title: ballTitle } = getBallChipMeta(ball);
+              return (
+                <span key={ball.key} title={ballTitle} className={`grid h-7 min-w-7 place-items-center rounded-full px-1.5 text-[10px] font-bold tabular-nums ${BALL_TONE[tone]}`}>
+                  {label}
+                </span>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
   );
 }

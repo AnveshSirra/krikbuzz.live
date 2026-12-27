@@ -3,41 +3,15 @@ import {
   getUserFacingError,
   requestJson,
 } from "../lib/api";
-import { buildStreamUrl } from "../lib/streamConfig";
-import type { StreamConfig } from "../types/match";
+import type { ChatMessage, ConnectionStatus } from "../types/match";
 
 interface ChatPanelProps {
   apiBaseUrl: string;
   matchId: string;
-  streamConfig: StreamConfig;
   token: string | null;
-}
-
-interface ChatMessage {
-  id: string;
-  matchId: string;
-  userId: string;
-  userName: string;
-  body: string;
-  createdAt: string;
-}
-
-type ChatConnectionStatus = "connecting" | "live" | "reconnecting";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isChatMessage(value: unknown): value is ChatMessage {
-  return (
-    isRecord(value) &&
-    typeof value.id === "string" &&
-    typeof value.matchId === "string" &&
-    typeof value.userId === "string" &&
-    typeof value.userName === "string" &&
-    typeof value.body === "string" &&
-    typeof value.createdAt === "string"
-  );
+  liveMessages: ChatMessage[];
+  deletedMessageIds: string[];
+  connectionStatus: ConnectionStatus;
 }
 
 function mergeMessages(
@@ -56,8 +30,10 @@ function mergeMessages(
 export function ChatPanel({
   apiBaseUrl,
   matchId,
-  streamConfig,
   token,
+  liveMessages,
+  deletedMessageIds,
+  connectionStatus,
 }: ChatPanelProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -65,14 +41,10 @@ export function ChatPanel({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [connection, setConnection] = useState<ChatConnectionStatus>("connecting");
 
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
-    let socket: WebSocket | null = null;
-    let retryTimer: number | null = null;
-    let retryDelay = 1_000;
 
     setLoading(true);
     setError(null);
@@ -94,63 +66,24 @@ export function ChatPanel({
       }
     });
 
-    const connect = () => {
-      if (!active) return;
-      setConnection("connecting");
-      try {
-        socket = new WebSocket(buildStreamUrl(streamConfig, 0));
-      } catch {
-        setConnection("reconnecting");
-        retryTimer = window.setTimeout(connect, retryDelay);
-        retryDelay = Math.min(15_000, retryDelay * 2);
-        return;
-      }
-
-      socket.onopen = () => {
-        if (active) {
-          retryDelay = 1_000;
-          setConnection("live");
-        }
-      };
-      socket.onmessage = (event) => {
-        if (!active || typeof event.data !== "string") return;
-        try {
-          const payload: unknown = JSON.parse(event.data);
-          if (!isRecord(payload)) return;
-          const message = payload.message;
-          if (payload.type === "chat:message" && isChatMessage(message)) {
-            setMessages((current) => mergeMessages(current, [message]));
-          } else if (
-            payload.type === "chat:deleted" &&
-            typeof payload.messageId === "string"
-          ) {
-            setMessages((current) =>
-              current.filter((message) => message.id !== payload.messageId),
-            );
-          }
-        } catch {
-          setError("A live chat update could not be read. Reconnecting...");
-        }
-      };
-      socket.onerror = () => {
-        // The close event schedules a reconnect.
-      };
-      socket.onclose = () => {
-        if (!active) return;
-        setConnection("reconnecting");
-        retryTimer = window.setTimeout(connect, retryDelay);
-        retryDelay = Math.min(15_000, retryDelay * 2);
-      };
-    };
-
-    connect();
     return () => {
       active = false;
       controller.abort();
-      if (retryTimer !== null) window.clearTimeout(retryTimer);
-      socket?.close(1000, "Chat screen closed");
     };
-  }, [apiBaseUrl, matchId, streamConfig]);
+  }, [apiBaseUrl, matchId]);
+
+  useEffect(() => {
+    if (liveMessages.length > 0) {
+      setMessages((current) => mergeMessages(current, liveMessages));
+    }
+  }, [liveMessages]);
+
+  useEffect(() => {
+    if (deletedMessageIds.length > 0) {
+      const deleted = new Set(deletedMessageIds);
+      setMessages((current) => current.filter((message) => !deleted.has(message.id)));
+    }
+  }, [deletedMessageIds]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -188,12 +121,12 @@ export function ChatPanel({
         <span
           role="status"
           className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-            connection === "live"
+            connectionStatus === "live"
               ? "bg-emerald-100 text-emerald-800"
               : "bg-amber-100 text-amber-900"
           }`}
         >
-          {connection === "live" ? "Live updates on" : "Connecting to chat..."}
+          {connectionStatus === "live" ? "Live updates on" : connectionStatus === "reconnecting" ? "Reconnecting..." : connectionStatus === "connecting" ? "Connecting..." : "Offline"}
         </span>
       </div>
 
@@ -261,7 +194,10 @@ export function ChatPanel({
           <textarea
             id="chat-message"
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setError(null);
+            }}
             maxLength={300}
             rows={3}
             placeholder="Keep it friendly and cricket-focused..."

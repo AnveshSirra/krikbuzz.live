@@ -69,7 +69,7 @@ export function buildWicketDetail(
 ): WicketDetail | null {
   const kind = parseWicketKind(ball.wicket_type);
   if (!kind) return null;
-  const dismissedPlayer = ball.dismissed_player ?? "Batter";
+  const dismissedPlayer = ball.dismissed_player ?? "";
   const review = /review|drs|umpire call/i.test(ball.commentary ?? "");
   const text = ball.commentary ?? "";
   const fielderMatch = text.match(/\bc\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+b\b/i);
@@ -77,17 +77,25 @@ export function buildWicketDetail(
 
   let dismissal: string;
   if (kind === "caught") {
-    dismissal = fielder ? `c ${fielder} b ${ball.bowler ?? "bowler"}` : `c b ${ball.bowler ?? "bowler"}`;
+    dismissal = fielder && ball.bowler
+      ? `c ${fielder} b ${ball.bowler}`
+      : fielder
+        ? `c ${fielder}`
+        : ball.bowler
+          ? `c b ${ball.bowler}`
+          : "caught";
   } else if (kind === "lbw") {
-    dismissal = `lbw b ${ball.bowler ?? "bowler"}`;
+    dismissal = ball.bowler ? `lbw b ${ball.bowler}` : "lbw";
   } else if (kind === "bowled") {
-    dismissal = `b ${ball.bowler ?? "bowler"}`;
+    dismissal = ball.bowler ? `b ${ball.bowler}` : "bowled";
   } else if (kind === "stumped") {
-    dismissal = `st ${fielder ?? "wk"} b ${ball.bowler ?? "bowler"}`;
+    dismissal = fielder && ball.bowler
+      ? `st ${fielder} b ${ball.bowler}`
+      : fielder ?? "stumped";
   } else if (kind === "run_out") {
-    dismissal = `run out (${fielder ?? "fielder"})`;
+    dismissal = fielder ? `run out (${fielder})` : "run out";
   } else {
-    dismissal = "hit wicket b " + (ball.bowler ?? "bowler");
+    dismissal = ball.bowler ? `hit wicket b ${ball.bowler}` : "hit wicket";
   }
 
   return {
@@ -173,9 +181,9 @@ export function fromBallDelivery(
     overNumber: ball.over_number,
     ballInOver: ball.ball_in_over,
     deliveryIndex,
-    striker: ball.striker ?? "Unknown batter",
-    nonStriker: ball.non_striker ?? "Unknown batter",
-    bowler: ball.bowler ?? "Unknown bowler",
+    striker: ball.striker ?? "",
+    nonStriker: ball.non_striker ?? "",
+    bowler: ball.bowler ?? "",
     runsOffBat: ball.runs_off_bat,
     extras,
     totalRuns: ball.runs_off_bat + extras.total,

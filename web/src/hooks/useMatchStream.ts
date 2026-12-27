@@ -7,6 +7,7 @@ import {
 } from "../lib/streamParser";
 import type {
   BallDelivery,
+  ChatMessage,
   ConnectionStatus,
   Scorecard,
   StreamConfig,
@@ -25,6 +26,9 @@ export interface MatchStreamState {
   status: ConnectionStatus;
   paused: boolean;
   deliveries: BallDelivery[];
+  chatMessages: ChatMessage[];
+  deletedChatMessageIds: string[];
+  leaderboardRevision: number;
   scorecard: Scorecard | null;
   lastSeq: number;
   receivedCount: number;
@@ -37,10 +41,17 @@ export interface MatchStreamState {
   reconnect: () => void;
 }
 
-export function useMatchStream(config: StreamConfig): MatchStreamState {
+export function useMatchStream(
+  config: StreamConfig,
+  enabled = true,
+  initialDeliveries: readonly BallDelivery[] = [],
+): MatchStreamState {
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [paused, setPaused] = useState(false);
   const [deliveries, setDeliveries] = useState<BallDelivery[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [deletedChatMessageIds, setDeletedChatMessageIds] = useState<string[]>([]);
+  const [leaderboardRevision, setLeaderboardRevision] = useState(0);
   const [scorecard, setScorecard] = useState<Scorecard | null>(null);
   const [lastSeq, setLastSeq] = useState(config.initialSince);
   const [receivedCount, setReceivedCount] = useState(0);
@@ -189,6 +200,34 @@ export function useMatchStream(config: StreamConfig): MatchStreamState {
           return;
         }
 
+        if (parsed.kind === "chatMessage") {
+          setChatMessages((current) => {
+            const byId = new Map(current.map((message) => [message.id, message]));
+            byId.set(parsed.message.id, parsed.message);
+            return [...byId.values()].sort((a, b) =>
+              a.createdAt.localeCompare(b.createdAt),
+            ).slice(-100);
+          });
+          return;
+        }
+
+        if (parsed.kind === "chatDeleted") {
+          if (parsed.matchId === configRef.current.matchId) {
+            setDeletedChatMessageIds((current) =>
+              current.includes(parsed.messageId) ? current : [...current, parsed.messageId],
+            );
+            setChatMessages((current) =>
+              current.filter((message) => message.id !== parsed.messageId),
+            );
+          }
+          return;
+        }
+
+        if (parsed.kind === "leaderboard") {
+          setLeaderboardRevision((revision) => revision + 1);
+          return;
+        }
+
         if (parsed.ball.seq !== null && parsed.ball.seq > lastSeqRef.current) {
           lastSeqRef.current = parsed.ball.seq;
           if (!replayingRef.current) {
@@ -274,11 +313,19 @@ export function useMatchStream(config: StreamConfig): MatchStreamState {
     mountedRef.current = true;
     pausedRef.current = false;
     lastSeqRef.current = config.initialSince;
-    seenKeysRef.current = new Set();
+    seenKeysRef.current = new Set(
+      initialDeliveries.flatMap((ball) => [
+        ball.key,
+        ...(ball.id ? [`id:${ball.match_id}:${ball.id}`] : []),
+      ]),
+    );
     attemptRef.current = 0;
 
     setPaused(false);
-    setDeliveries([]);
+    setDeliveries(initialDeliveries.slice());
+    setChatMessages([]);
+    setDeletedChatMessageIds([]);
+    setLeaderboardRevision(0);
     setLiveDelivery(null);
     setScorecard(null);
     setLastSeq(config.initialSince);
@@ -290,7 +337,7 @@ export function useMatchStream(config: StreamConfig): MatchStreamState {
     replayScorecardRef.current = null;
     replayCountRef.current = 0;
 
-    connect(false);
+    if (enabled) connect(false);
 
     return () => {
       mountedRef.current = false;
@@ -298,7 +345,16 @@ export function useMatchStream(config: StreamConfig): MatchStreamState {
       clearRetryTimer();
       closeCurrentSocket();
     };
-  }, [config.wsBaseUrl, config.matchId, config.initialSince, connect, clearRetryTimer, closeCurrentSocket]);
+  }, [
+    enabled,
+    initialDeliveries,
+    config.wsBaseUrl,
+    config.matchId,
+    config.initialSince,
+    connect,
+    clearRetryTimer,
+    closeCurrentSocket,
+  ]);
 
   const pause = useCallback(() => {
     pausedRef.current = true;
@@ -330,6 +386,9 @@ export function useMatchStream(config: StreamConfig): MatchStreamState {
     status,
     paused,
     deliveries,
+    chatMessages,
+    deletedChatMessageIds,
+    leaderboardRevision,
     scorecard,
     lastSeq,
     receivedCount,

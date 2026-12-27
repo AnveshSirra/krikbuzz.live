@@ -100,8 +100,8 @@ export function CommentaryFeed({
         {deliveries.map((ball) => {
           const meta = getBallChipMeta(ball);
           const totalRuns = ball.runs_off_bat + ball.extras;
-          const strikerLabel = ball.striker ?? "Batter";
-          const bowlerLabel = ball.bowler ?? "Bowler";
+          const strikerLabel = ball.striker;
+          const bowlerLabel = ball.bowler;
           const isWicket = ball.wicket_type !== null;
           const isBoundary = !isWicket && (ball.runs_off_bat === 4 || ball.runs_off_bat === 6);
 
@@ -128,11 +128,13 @@ export function CommentaryFeed({
                 {/* Right column: matchup, highlights, commentary */}
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                    <p className="min-w-0 truncate text-xs text-slate-600">
-                      <span className="font-semibold text-slate-900">{bowlerLabel}</span>
-                      <span className="mx-1 text-slate-400">to</span>
-                      <span className="font-semibold text-slate-900">{strikerLabel}</span>
-                    </p>
+                    {(bowlerLabel || strikerLabel) && (
+                      <p className="min-w-0 truncate text-xs text-slate-600">
+                        {bowlerLabel && <span className="font-semibold text-slate-900">{bowlerLabel}</span>}
+                        {bowlerLabel && strikerLabel && <span className="mx-1 text-slate-400">to</span>}
+                        {strikerLabel && <span className="font-semibold text-slate-900">{strikerLabel}</span>}
+                      </p>
+                    )}
 
                     <div className="flex shrink-0 items-center gap-1.5">
                       {ball.innings > 1 && (
@@ -154,8 +156,12 @@ export function CommentaryFeed({
                   {isWicket && (
                     <div className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 rounded-md bg-rose-600/10 px-2 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-600/20">
                       <span className="uppercase tracking-wide">Out</span>
-                      <span>·</span>
-                      <span>{ball.dismissed_player ?? strikerLabel}</span>
+                      {(ball.dismissed_player || strikerLabel) && (
+                        <>
+                          <span>·</span>
+                          <span>{ball.dismissed_player ?? strikerLabel}</span>
+                        </>
+                      )}
                       <span className="rounded bg-rose-600/15 px-1 py-0.2 capitalize">
                         {formatWicketType(ball.wicket_type!)}
                       </span>

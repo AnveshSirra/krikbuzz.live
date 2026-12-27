@@ -2,47 +2,31 @@ import type { ReactNode } from "react";
 
 interface TopBarProps {
   accountPanel: ReactNode;
-  sidebarOpen: boolean;
-  onToggleSidebar: () => void;
 }
 
-export function TopBar({ accountPanel, sidebarOpen, onToggleSidebar }: TopBarProps) {
+export function TopBar({ accountPanel }: TopBarProps) {
   return (
-    <header className="relative z-50 flex h-14 shrink-0 items-center justify-between overflow-visible border-b border-white/10 bg-pitch-950 px-3 text-white shadow-sm sm:px-5">
+    <header className="relative isolate flex h-14 shrink-0 items-center justify-between overflow-hidden border-b border-slate-200 bg-white px-3 sm:px-5">
       <svg
         aria-hidden="true"
-        viewBox="0 0 300 56"
-        className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.13]"
+        viewBox="0 0 420 64"
+        className="pointer-events-none absolute inset-0 h-full w-full text-[#009270]"
+        fill="none"
       >
-        <circle cx="245" cy="8" r="35" fill="#e2bb70" />
-        <circle cx="280" cy="45" r="23" fill="#e2bb70" />
-        <path
-          d="M228 -18 C244 2 244 34 228 54 M260 -18 C244 2 244 34 260 54"
-          fill="none"
-          stroke="#ffffff"
-          strokeWidth="1.5"
-          strokeDasharray="4 4"
-        />
+        <path d="M245 68c32-29 73-43 122-41 22 1 39 6 59 17M230 78c41-27 86-38 140-31 20 3 39 9 58 20" stroke="currentColor" strokeWidth="1" opacity=".11" />
+        <circle cx="347" cy="17" r="43" stroke="currentColor" opacity=".1" />
+        <path d="M335-13c15 18 15 45 0 63m25-63c-15 18-15 45 0 63" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 4" opacity=".13" />
       </svg>
-      <div className="relative z-10 flex min-w-0 items-center gap-3">
-        <button
-          type="button"
-          onClick={onToggleSidebar}
-          aria-label={sidebarOpen ? "Collapse navigation" : "Open navigation"}
-          aria-expanded={sidebarOpen}
-          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white/85 transition hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-        >
-          <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <path d="M4 6h16M4 12h16M4 18h16" />
-          </svg>
-        </button>
-        <a href="/" className="truncate font-display text-2xl font-bold leading-none tracking-wide text-white">
-          Krikbuzz<span className="text-emerald-300">.</span>
-        </a>
-        <span className="hidden border-l border-white/15 pl-3 text-[10px] font-semibold tracking-[0.18em] text-white/50 uppercase sm:block">
-          Match centre
+      <a href="/" aria-label="Krikbuzz Live home" className="relative z-10 flex items-center gap-2.5">
+        <svg aria-hidden="true" viewBox="0 0 36 36" className="h-8 w-8">
+          <circle cx="18" cy="18" r="17" fill="#009270" />
+          <path d="M11 8c7 5 7 15 0 20M16 7c7 6 7 16 0 22" stroke="white" strokeWidth="2" strokeLinecap="round" fill="none" />
+          <circle cx="24" cy="18" r="2.3" fill="#E63946" />
+        </svg>
+        <span className="text-lg font-extrabold tracking-tight text-slate-950">
+          Krikbuzz<span className="text-[#009270]"> Live</span>
         </span>
-      </div>
+      </a>
       <div className="relative z-10">{accountPanel}</div>
     </header>
   );

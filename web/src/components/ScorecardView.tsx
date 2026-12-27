@@ -6,7 +6,8 @@ interface ScorecardViewProps {
 }
 
 function teamName(snapshot: MatchSnapshot, teamId: string): string {
-  return snapshot.metadata.teams.find((team) => team.id === teamId)?.shortName ?? teamId;
+  const team = snapshot.metadata.teams.find((team) => team.id === teamId);
+  return team?.shortName || team?.name || "";
 }
 
 function safeFixed(value: number, digits = 2): string {
@@ -15,7 +16,9 @@ function safeFixed(value: number, digits = 2): string {
 
 function getMatchups(deliveries: readonly CanonicalDelivery[], innings: number) {
   const map = new Map<string, { batter: string; bowler: string; runs: number; balls: number; wickets: number }>();
-  for (const delivery of deliveries.filter((ball) => ball.innings === innings)) {
+  for (const delivery of deliveries.filter(
+    (ball) => ball.innings === innings && ball.striker && ball.bowler,
+  )) {
     const key = `${delivery.striker}:${delivery.bowler}`;
     const matchup = map.get(key) ?? {
       batter: delivery.striker,
@@ -47,7 +50,8 @@ function InningsCard({ innings, snapshot }: { innings: InningsSnapshot; snapshot
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-100 pb-3">
         <div>
           <h3 className="text-sm font-bold text-slate-900">
-            {teamName(snapshot, innings.battingTeamId)} · Innings {innings.innings}
+            {teamName(snapshot, innings.battingTeamId) && `${teamName(snapshot, innings.battingTeamId)} · `}
+            Innings {innings.innings}
           </h3>
           <p className="text-[11px] text-slate-500">
             Extras {extras.total} {extrasParts.length > 0 ? `(${extrasParts.join(", ")})` : ""}
@@ -153,11 +157,11 @@ function InningsCard({ innings, snapshot }: { innings: InningsSnapshot; snapshot
         </p>
       )}
 
-      {innings.partnerships.length > 0 && (
+      {innings.partnerships.some((partnership) => partnership.batterOne && partnership.batterTwo) && (
         <div className="mt-4">
           <h4 className="text-[11px] font-bold tracking-wide text-slate-500 uppercase">Partnerships</h4>
           <div className="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-            {innings.partnerships.slice(-6).map((partnership, index) => (
+            {innings.partnerships.filter((partnership) => partnership.batterOne && partnership.batterTwo).slice(-6).map((partnership, index) => (
               <div key={`${partnership.batterOne}-${partnership.batterTwo}-${index}`} className="rounded-xl bg-slate-50 px-3 py-2 text-[11px]">
                 <p className="font-semibold text-slate-800">
                   {partnership.batterOne} + {partnership.batterTwo}
@@ -174,9 +178,9 @@ function InningsCard({ innings, snapshot }: { innings: InningsSnapshot; snapshot
 
       <div className="mt-4">
         <h4 className="text-[11px] font-bold tracking-wide text-slate-500 uppercase">Head-to-head matchups</h4>
-        {snapshot.deliveries.length === 0 ? (
+        {getMatchups(snapshot.deliveries, innings.innings).length === 0 ? (
           <p className="mt-1.5 rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
-            Matchups will appear after the first delivery.
+            No batter and bowler matchups are recorded.
           </p>
         ) : (
         <div className="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -196,21 +200,32 @@ function InningsCard({ innings, snapshot }: { innings: InningsSnapshot; snapshot
 }
 
 export function ScorecardView({ snapshot }: ScorecardViewProps) {
+  if (snapshot.deliveries.length === 0) {
+    return (
+      <p role="status" className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
+        No deliveries have been recorded for this match yet.
+      </p>
+    );
+  }
   return (
     <div className="space-y-3.5">
-      <section className="rounded-2xl bg-pitch-900 p-4 text-white shadow-xs">
-        <p className="text-[11px] font-semibold tracking-wide text-emerald-300 uppercase">
-          {snapshot.metadata.competition} · {snapshot.metadata.title}
-        </p>
-        <h2 className="mt-1 text-lg font-extrabold">
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        {(snapshot.metadata.competition || snapshot.metadata.title) && (
+          <p className="text-[11px] font-semibold tracking-wide text-emerald-800 uppercase">
+            {[snapshot.metadata.competition, snapshot.metadata.title].filter(Boolean).join(" · ")}
+          </p>
+        )}
+        <h2 className="mt-1 text-lg font-extrabold text-slate-900">
           {snapshot.resultSummary || "Scorecard"}
         </h2>
-        <p className="mt-1 text-xs text-emerald-100/80">
-          {[snapshot.metadata.date.slice(0, 10), snapshot.metadata.venue, snapshot.metadata.city]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
-        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-emerald-100/90">
+        {[snapshot.metadata.date.slice(0, 10), snapshot.metadata.venue, snapshot.metadata.city].filter(Boolean).length > 0 && (
+          <p className="mt-1 text-xs text-slate-500">
+            {[snapshot.metadata.date.slice(0, 10), snapshot.metadata.venue, snapshot.metadata.city]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        )}
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
           {snapshot.target !== null && <span>Target {snapshot.target}</span>}
           {snapshot.metadata.playerOfTheMatch && (
             <span>Player of the Match: {snapshot.metadata.playerOfTheMatch}</span>

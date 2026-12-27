@@ -1,20 +1,23 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getInningsSummary,
   getUserFacingError,
   type InningsSummaryResponse,
 } from "../lib/api";
+import type { BallDelivery } from "../types/match";
 
 interface InningsSummaryPanelProps {
   apiBaseUrl: string;
   matchId: string;
-  lastSeq: number;
+  latestBall: BallDelivery | null;
+  inningsComplete: boolean;
 }
 
 export function InningsSummaryPanel({
   apiBaseUrl,
   matchId,
-  lastSeq,
+  latestBall,
+  inningsComplete,
 }: InningsSummaryPanelProps) {
   const [selectedInnings, setSelectedInnings] = useState<number | undefined>(undefined);
   const [result, setResult] = useState<InningsSummaryResponse | null>(null);
@@ -22,6 +25,8 @@ export function InningsSummaryPanel({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [previousOver, setPreviousOver] = useState<string | null>(null);
+  const previousInningsComplete = useRef(false);
 
   const refresh = useCallback(() => setRefreshKey((value) => value + 1), []);
 
@@ -54,15 +59,25 @@ export function InningsSummaryPanel({
   }, [apiBaseUrl, matchId, selectedInnings, refreshKey]);
 
   useEffect(() => {
-    if (lastSeq === 0) return;
-    const timeout = window.setTimeout(refresh, 600);
-    return () => window.clearTimeout(timeout);
-  }, [lastSeq, refresh]);
+    if (!latestBall) return;
+    const currentOver = `${latestBall.innings}:${latestBall.over_number}`;
+    if (previousOver !== null && previousOver !== currentOver) {
+      refresh();
+    }
+    setPreviousOver(currentOver);
+  }, [latestBall?.innings, latestBall?.over_number, refresh, previousOver]);
+
+  useEffect(() => {
+    if (inningsComplete && !previousInningsComplete.current) {
+      refresh();
+    }
+    previousInningsComplete.current = inningsComplete;
+  }, [inningsComplete, refresh]);
 
   const inningsOptions = result?.inningsOptions ?? [];
   const aggregates = result?.aggregates ?? null;
   const shownWickets = aggregates?.wicketsList.slice(-5) ?? [];
-  const shownHighlights = aggregates?.keyDeliveries.slice(-5) ?? [];
+  const shownHighlights = aggregates?.keyDeliveries.slice(-3) ?? [];
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
@@ -73,7 +88,7 @@ export function InningsSummaryPanel({
             Innings summary
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Grounded in recorded deliveries and scorecards, with refresh on new balls.
+            Grounded in recorded deliveries and refreshed at over or innings boundaries.
           </p>
         </div>
         <button
@@ -223,7 +238,7 @@ export function InningsSummaryPanel({
                         className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-900"
                       >
                         <span className="font-mono text-xs text-rose-700">{wicket.overBall}</span>{" "}
-                        {wicket.dismissedPlayer ?? "Unknown batter"} · {wicket.wicketType}
+                        {wicket.dismissedPlayer && `${wicket.dismissedPlayer} · `}{wicket.wicketType}
                         {wicket.bowler ? ` (${wicket.bowler})` : ""}
                       </li>
                     ))}
@@ -245,9 +260,9 @@ export function InningsSummaryPanel({
                         <span className="font-mono text-xs text-slate-500">
                           {delivery.overBall}
                         </span>{" "}
-                        <span className="font-semibold text-slate-900">
-                          {delivery.striker ?? "Unknown batter"}
-                        </span>{" "}
+                        {delivery.striker && (
+                          <span className="font-semibold text-slate-900">{delivery.striker} </span>
+                        )}
                         {delivery.runsOffBat} off bat
                         {delivery.extras > 0 ? `, ${delivery.extras} extra(s)` : ""}
                         {!delivery.isLegal ? " (illegal)" : ""}

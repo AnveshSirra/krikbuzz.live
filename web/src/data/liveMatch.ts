@@ -3,34 +3,40 @@ import { replayDeliveries } from "../engines/stateMachine";
 import type { BallDelivery } from "../types/match";
 import type { CanonicalDelivery, MatchMetadata, MatchSnapshot } from "../types/cricket";
 
-const PLACEHOLDER_TEAM = {
-  captain: "",
-  wicketKeeper: "",
-  color: "#12332a",
-};
+export interface LiveMatchDetails {
+  title: string;
+  teamA: string;
+  teamB: string;
+  venue: string;
+  status: string;
+  oversLimit: number;
+}
 
-export function createLiveMetadata(matchId: string): MatchMetadata {
+export function createLiveMetadata(
+  matchId: string,
+  details?: LiveMatchDetails | null,
+): MatchMetadata {
   return {
     id: matchId,
     mode: "live",
-    status: "live",
-    title: "Live Match",
-    competition: "Live cricket",
+    status: details?.status === "completed" ? "completed" : "live",
+    title: details?.title ?? "",
+    competition: "",
     season: "",
     matchNumber: "",
-    date: new Date().toISOString(),
-    venue: "",
+    date: "",
+    venue: details?.venue ?? "",
     city: "",
-    oversLimit: 20,
+    oversLimit: details?.oversLimit ?? 20,
     teams: [
-      { id: "team-a", name: "Team A", shortName: "A", ...PLACEHOLDER_TEAM },
-      { id: "team-b", name: "Team B", shortName: "B", ...PLACEHOLDER_TEAM },
+      { id: "team-a", name: details?.teamA ?? "", shortName: details?.teamA ?? "", captain: "", wicketKeeper: "", color: "#009270" },
+      { id: "team-b", name: details?.teamB ?? "", shortName: details?.teamB ?? "", captain: "", wicketKeeper: "", color: "#009270" },
     ],
     toss: { winner: "", decision: "bat" },
     result: { winner: "", margin: "", summary: "" },
     playerOfTheMatch: "",
-    squads: { "team-a": [], "team-b": [] },
-    battingLineups: { "team-a": [], "team-b": [] },
+    squads: {},
+    battingLineups: {},
     impactPlayers: [],
   };
 }
@@ -38,8 +44,9 @@ export function createLiveMetadata(matchId: string): MatchMetadata {
 export function buildLiveSnapshot(
   deliveries: readonly BallDelivery[],
   matchId: string,
+  details?: LiveMatchDetails | null,
 ): { canonical: CanonicalDelivery[]; snapshot: MatchSnapshot } {
-  const metadata = createLiveMetadata(matchId);
+  const metadata = createLiveMetadata(matchId, details);
   let canonical = fromBallDeliveries(deliveries, matchId);
   let initialInnings = canonical[0]?.innings ?? 1;
 

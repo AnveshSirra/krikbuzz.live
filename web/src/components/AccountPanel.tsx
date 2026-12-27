@@ -62,13 +62,13 @@ export function AccountPanel({
     <div className="relative shrink-0">
       {session ? (
         <div className="flex items-center gap-2">
-          <span className="hidden max-w-32 truncate text-sm font-semibold text-white/90 sm:block">
+          <span className="hidden max-w-32 truncate text-sm font-semibold text-slate-700 sm:block">
             {session.user.name}
           </span>
           <button
             type="button"
             onClick={onSignOut}
-            className="min-h-10 rounded-xl border border-white/20 px-3 text-sm font-semibold text-white transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
+            className="min-h-10 rounded-xl border border-slate-200 px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
           >
             Sign out
           </button>
@@ -83,7 +83,7 @@ export function AccountPanel({
               setOpen((value) => !value);
               setError(null);
             }}
-            className="min-h-10 rounded-xl bg-emerald-300 px-3.5 text-sm font-bold text-pitch-950 transition hover:bg-emerald-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            className="min-h-10 rounded-xl bg-[#009270] px-3.5 text-sm font-bold text-white transition hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
           >
             Sign Up / Log In
           </button>

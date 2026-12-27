@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { getUserFacingError, requestJson } from "../lib/api";
-import { buildStreamUrl } from "../lib/streamConfig";
-import type { StreamConfig } from "../types/match";
 
 interface LeaderboardPanelProps {
   apiBaseUrl: string;
   matchId: string;
-  streamConfig: StreamConfig;
+  revision: number;
 }
 
 interface LeaderboardEntry {
@@ -20,7 +18,7 @@ interface LeaderboardEntry {
 export function LeaderboardPanel({
   apiBaseUrl,
   matchId,
-  streamConfig,
+  revision,
 }: LeaderboardPanelProps) {
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -60,30 +58,8 @@ export function LeaderboardPanel({
   }, [apiBaseUrl, matchId, refreshKey]);
 
   useEffect(() => {
-    let socket: WebSocket;
-    try {
-      socket = new WebSocket(buildStreamUrl(streamConfig, 0));
-    } catch {
-      return;
-    }
-    socket.onmessage = (event) => {
-      if (typeof event.data !== "string") return;
-      try {
-        const payload: unknown = JSON.parse(event.data);
-        if (
-          typeof payload === "object" &&
-          payload !== null &&
-          "type" in payload &&
-          payload.type === "leaderboard"
-        ) {
-          refresh();
-        }
-      } catch {
-        // Non-JSON match events are ignored by this screen.
-      }
-    };
-    return () => socket.close(1000, "Leaderboard screen closed");
-  }, [refresh, streamConfig]);
+    if (revision > 0) refresh();
+  }, [revision, refresh]);
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
