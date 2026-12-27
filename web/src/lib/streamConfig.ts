@@ -30,7 +30,6 @@ export function resolveStreamConfig(
   const params = new URLSearchParams(search);
   const envWsRaw = env.VITE_WS_URL?.trim();
   const queryWsRaw = params.get("wsUrl")?.trim();
-
   const rawWs = queryWsRaw || envWsRaw || DEFAULT_WS_URL;
   const parsedWs = stripTrailingQuery(rawWs);
 
@@ -40,7 +39,7 @@ export function resolveStreamConfig(
     parsedWs.matchId?.trim() ||
     DEFAULT_MATCH_ID;
 
-  const initialSince = parseNonNegativeInt(params.get("since") ?? parsedWs.since);
+  const initialSince = parseNonNegativeInt(params.get("since"));
 
   return {
     wsBaseUrl: parsedWs.base,

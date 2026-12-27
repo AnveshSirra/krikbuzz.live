@@ -1,4 +1,5 @@
 import { pool } from "../db/pool.js";
+import { getSafeErrorMessage } from "../http/errors.js";
 import { scorecardFromTotals } from "../scorecard.js";
 import { serializeBallEvent, type BallEvent, type PersistedBall } from "./ballPublisher.js";
 
@@ -17,10 +18,43 @@ export interface MatchReplay {
   balls: BallEvent[];
 }
 
+export interface MatchReplayQueryOptions {
+  currentInningsOnly?: boolean;
+}
+
 export async function loadMatchReplay(
   matchIdentifier: string,
   since: number,
+  options: MatchReplayQueryOptions = {},
 ): Promise<MatchReplay | null> {
+  let effectiveSince = since;
+  if (options.currentInningsOnly) {
+    try {
+      const currentInningsResult = await pool.query<{ lowest_seq: number }>(
+`SELECT COALESCE(MIN(d.seq), $1::int) AS lowest_seq
+         FROM deliveries d
+         JOIN matches m ON m.id = d.match_id
+         WHERE (m.slug = $1 OR m.id::text = $1)
+           AND d.innings = (
+             SELECT d2.innings
+             FROM deliveries d2
+             JOIN matches m2 ON m2.id = d2.match_id
+             WHERE m2.slug = $1 OR m2.id::text = $1
+             ORDER BY d2.seq DESC
+             LIMIT 1
+           )`,
+        [matchIdentifier],
+      );
+      const lowestSeq = currentInningsResult.rows[0]?.lowest_seq;
+      if (Number.isInteger(lowestSeq) && lowestSeq > since) {
+        effectiveSince = lowestSeq - 1;
+      }
+    } catch (error) {
+      console.warn("Current-innings replay bounds unavailable; using full replay window.", {
+        message: getSafeErrorMessage(error),
+      });
+    }
+  }
   const result = await pool.query<ReplayRow>(
     `WITH target_match AS (
        SELECT id, slug

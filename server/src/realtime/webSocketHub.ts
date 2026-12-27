@@ -199,7 +199,9 @@ export class WebSocketHub {
       socket.terminate();
     });
 
-    const match = await loadMatchReplay(channelKey, since);
+    const match = await loadMatchReplay(channelKey, since, {
+      currentInningsOnly: state.batchReplay && since === 0,
+    });
     if (!match) {
       this.removeClient(state);
       socket.close(1008, "Unknown match");
