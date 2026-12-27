@@ -1,6 +1,6 @@
 import { getGeminiApiKey } from "../config/env.js";
 import { pool } from "../db/pool.js";
-import { getErrorCode } from "../http/errors.js";
+import { getErrorCode, getSafeErrorMessage } from "../http/errors.js";
 import {
   publishCommentaryUpdate,
   type CommentaryUpdate,
@@ -40,6 +40,7 @@ export interface GenerateBallCommentaryOptions {
   model?: string;
   timeoutMs?: number;
   enabled?: boolean;
+  cooldownMs?: number;
   fetchImpl?: typeof fetch;
 }
 
@@ -51,6 +52,7 @@ export interface ScheduleBallCommentaryDeps {
     publicMatchId: string,
     update: Omit<CommentaryUpdate, "type">,
   ) => void;
+  cooldownMs?: number;
 }
 
 export function isAiCommentaryEnabled(): boolean {
@@ -87,6 +89,21 @@ export function sanitizeCommentary(raw: string): string | null {
   const lastSpace = sliced.lastIndexOf(" ");
   const truncated = lastSpace >= 120 ? sliced.slice(0, lastSpace) : sliced;
   return truncated.trim() || null;
+}
+
+export const DEFAULT_COMMENTARY_COOLDOWN_MS = 15_000;
+export const GEMINI_RATE_LIMIT_BACKOFF_MS = 60_000;
+
+const lastAttemptByMatch = new Map<string, number>();
+let rateLimitedUntil = 0;
+
+function isKeyEvent(ball: CommentaryBallInput): boolean {
+  const runs = ball.runs_off_bat + ball.extras;
+  if (ball.wicket_type !== null) return true;
+  if (runs >= 4) return true;
+  if (ball.over_number === 0 && ball.ball_in_over === 6) return true;
+  if (ball.ball_in_over === 6) return true;
+  return false;
 }
 
 export async function generateBallCommentary(
@@ -146,6 +163,21 @@ export function scheduleBallCommentary(
     return;
   }
 
+  const cooldownMs = deps.cooldownMs ?? DEFAULT_COMMENTARY_COOLDOWN_MS;
+  if (Date.now() < rateLimitedUntil) {
+    return;
+  }
+
+  if (deps.generateCommentary === undefined) {
+    const lastAttempt = lastAttemptByMatch.get(matchId) ?? 0;
+    if (Date.now() - lastAttempt < cooldownMs) {
+      return;
+    }
+    lastAttemptByMatch.set(matchId, Date.now());
+  } else if (!isKeyEvent(ball)) {
+    return;
+  }
+
   const generateCommentary = deps.generateCommentary ?? ((input) => generateBallCommentary(input));
   const query = deps.query ?? ((sql, values) => pool.query(sql, values));
   const publishCommentary = deps.publishCommentary ?? publishCommentaryUpdate;
@@ -154,6 +186,9 @@ export function scheduleBallCommentary(
     try {
       const commentary = await generateCommentary(ball);
       if (!commentary) {
+        if (isKeyEvent(ball)) {
+          lastAttemptByMatch.delete(matchId);
+        }
         return;
       }
 
@@ -177,9 +212,17 @@ export function scheduleBallCommentary(
         commentary,
       });
     } catch (error) {
+      const code = getErrorCode(error) ?? "unknown";
+      if (code === "429") {
+        rateLimitedUntil = Date.now() + GEMINI_RATE_LIMIT_BACKOFF_MS;
+        lastAttemptByMatch.delete(matchId);
+        return;
+      }
       console.warn("Failed to update AI ball commentary.", {
-        code: getErrorCode(error) ?? "unknown",
+        code,
       });
+    } finally {
+      lastAttemptByMatch.delete(matchId);
     }
   })();
 }

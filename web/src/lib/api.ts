@@ -33,6 +33,14 @@ export function resolveApiBaseUrl(wsBaseUrl?: string): string {
     return explicitBase.replace(/\/+$/, "");
   }
 
+  if (
+    typeof window !== "undefined" &&
+    (window.location.port === "5173" || window.location.port === "5174") &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
+  ) {
+    return "http://localhost:3001";
+  }
+
   const url = new URL(wsBaseUrl?.trim() || DEFAULT_WS_URL);
   url.protocol = url.protocol === "wss:" ? "https:" : "http:";
   url.pathname = url.pathname.replace(/\/ws\/?$/, "");

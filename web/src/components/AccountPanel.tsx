@@ -31,8 +31,30 @@ export function AccountPanel({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  function toggleOpen() {
+    setError(null);
+    setOpen((value) => !value);
+  }
+
+  function switchMode() {
+    setIsSignup((value) => !value);
+    setError(null);
+    setPassword("");
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || password.length === 0) {
+      setError("Enter your email and password.");
+      return;
+    }
+    if (isSignup && name.trim().length === 0) {
+      setError("Enter your name.");
+      return;
+    }
+
     setPending(true);
     setError(null);
     try {
@@ -43,13 +65,14 @@ export function AccountPanel({
           method: "POST",
           body: {
             ...(isSignup ? { name: name.trim() } : {}),
-            email: email.trim(),
+            email: trimmedEmail,
             password,
           },
         },
       );
       onSignIn({ token: response.token, user: response.user });
       setPassword("");
+      setName("");
       setOpen(false);
     } catch (requestError) {
       setError(getUserFacingError(requestError));
@@ -79,10 +102,7 @@ export function AccountPanel({
             type="button"
             aria-expanded={open}
             aria-controls="account-panel"
-            onClick={() => {
-              setOpen((value) => !value);
-              setError(null);
-            }}
+            onClick={toggleOpen}
             className="min-h-10 rounded-xl bg-[#009270] px-3.5 text-sm font-bold text-white transition hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
           >
             Sign Up / Log In
@@ -90,6 +110,8 @@ export function AccountPanel({
           {open && (
             <section
               id="account-panel"
+              role="dialog"
+              aria-modal="true"
               aria-label={isSignup ? "Create an account" : "Log in"}
               className="absolute right-0 top-full z-50 mt-2 w-[min(22rem,calc(100vw-1.5rem))] rounded-2xl border border-slate-200 bg-white p-4 text-slate-900 shadow-xl"
             >
@@ -99,7 +121,7 @@ export function AccountPanel({
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setOpen(false)}
+                  onClick={toggleOpen}
                   aria-label="Close account panel"
                   className="min-h-11 min-w-11 rounded-lg text-xl text-slate-500 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-emerald-700"
                 >
@@ -159,10 +181,7 @@ export function AccountPanel({
               </form>
               <button
                 type="button"
-                onClick={() => {
-                  setIsSignup((value) => !value);
-                  setError(null);
-                }}
+                onClick={switchMode}
                 className="mt-3 min-h-11 w-full text-sm font-semibold text-emerald-800 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-emerald-700"
               >
                 {isSignup ? "Already have an account? Log in" : "New here? Create an account"}
