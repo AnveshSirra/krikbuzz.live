@@ -47,21 +47,10 @@ export function buildLiveSnapshot(
   details?: LiveMatchDetails | null,
 ): { canonical: CanonicalDelivery[]; snapshot: MatchSnapshot } {
   const metadata = createLiveMetadata(matchId, details);
-  let canonical = fromBallDeliveries(deliveries, matchId);
-  let initialInnings = canonical[0]?.innings ?? 1;
-
-  if (initialInnings === 1 && canonical.some((delivery) => delivery.innings > 1)) {
-    const firstInnings = canonical.filter((delivery) => delivery.innings === 1);
-    const firstInningsBalls = firstInnings.filter((delivery) => delivery.isLegal).length;
-    const firstInningsWickets = firstInnings.filter((delivery) => delivery.wicket !== null).length;
-    const firstInningsComplete =
-      firstInningsBalls >= metadata.oversLimit * 6 || firstInningsWickets >= 10;
-
-    if (!firstInningsComplete) {
-      initialInnings = Math.max(...canonical.map((delivery) => delivery.innings));
-      canonical = canonical.filter((delivery) => delivery.innings === initialInnings);
-    }
-  }
+  const all = fromBallDeliveries(deliveries, matchId);
+  // The demo loops forever, so score only the innings being played now.
+  const initialInnings = all.reduce((latest, delivery) => Math.max(latest, delivery.innings), 1);
+  const canonical = all.filter((delivery) => delivery.innings === initialInnings);
 
   return {
     canonical,

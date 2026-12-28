@@ -86,3 +86,10 @@ body { background-color: #e9eff6; }
   box-shadow: 0 4px 14px rgb(11 37 69 / 0.08);
 }
 #root header button { color: #ffffff; background: transparent; border-color: rgb(255 255 255 / 0.6); }
+
+/* Login panel: keep it above the page and readable */
+#root header { position: relative; z-index: 50; overflow: visible; }
+#root #account-panel h2, #root #account-panel label, #root #account-panel span { color: #0f172a; }
+#root #account-panel button { color: #065f46; border: 0; }
+#root #account-panel button[type="submit"] { background: #009270; color: #ffffff; }
+#root #account-panel p[role="alert"] { color: #9f1239; }
